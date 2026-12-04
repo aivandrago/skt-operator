@@ -1,0 +1,23 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: s2-client
+  namespace: skt-bench-s2
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: client
+          image: python:3.13-alpine
+          command: [python3, -u, /code/client.py]
+          env:
+            - {name: CONC, value: "@CONC@"}
+            - {name: SECS, value: "@SECS@"}
+          volumeMounts:
+            - {name: code, mountPath: /code}
+            - {name: targets, mountPath: /targets}
+      volumes:
+        - {name: code, configMap: {name: s2-code}}
+        - {name: targets, configMap: {name: targets}}

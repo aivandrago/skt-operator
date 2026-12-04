@@ -1,0 +1,60 @@
+# S4 high bandwidth-delay product. A bulk TCP transfer over a path with 80 ms delay and 1% loss
+# (netem on the client's eth0, set by an init container with NET_ADMIN in the pod's own netns).
+# Symptoms: retransmits (D6) and, with the node's tcp_mem pressure threshold lowered by run.sh,
+# TCPMemoryPressures (D5).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: skt-bench-s4
+  labels: {skt.hypersurgery.dev/bench: s4}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s4-sink
+  namespace: skt-bench-s4
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s4-sink}}
+  template:
+    metadata: {labels: {app: s4-sink}}
+    spec:
+      containers:
+        - name: iperf3
+          image: "@NETSHOOT@"
+          command: [iperf3, -s]
+          ports: [{containerPort: 5201}]
+          readinessProbe: {tcpSocket: {port: 5201}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s4-sink
+  namespace: skt-bench-s4
+spec:
+  selector: {app: s4-sink}
+  ports: [{port: 5201}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s4-client
+  namespace: skt-bench-s4
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s4-client}}
+  template:
+    metadata:
+      labels: {app: s4-client}
+      annotations: {kubectl.kubernetes.io/default-container: client}
+    spec:
+      initContainers:
+        - name: netem
+          image: "@NETSHOOT@"
+          command: [tc, qdisc, replace, dev, eth0, root, netem, delay, "@DELAY@", loss, "@LOSS@"]
+          securityContext:
+            capabilities: {add: [NET_ADMIN], drop: [ALL]}
+      containers:
+        - name: client
+          image: "@NETSHOOT@"
+          command: [sleep, infinity]

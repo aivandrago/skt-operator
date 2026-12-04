@@ -1,0 +1,98 @@
+# S1 short connections. A server that asks for a 65535 backlog, capped by net.core.somaxconn in its
+# pod network namespace (@SOMAXCONN@), accepts slower than a client without keep-alive connects.
+# Symptom: TcpExt ListenOverflows in the server pod (detector D1).
+# net.core.somaxconn is not a "safe" sysctl: the lab kubelet allows it (docs/lab.md).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: skt-bench-s1
+  labels: {skt.hypersurgery.dev/bench: s1}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: s1-code
+  namespace: skt-bench-s1
+data:
+  server.py: |
+    import socket, time
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", 8080)); s.listen(65535)   # the kernel caps this at net.core.somaxconn
+    while True:
+        c, _ = s.accept()
+        try:
+            c.recv(256); time.sleep(0.002)          # a little work per request: ~500 accepts/s
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        finally:
+            c.close()
+  client.py: |
+    import asyncio, os, time
+    HOST, CONC, SECS = os.environ["TARGET"], int(os.environ["CONC"]), float(os.environ["SECS"])
+    ok = err = 0
+    async def one():
+        global ok, err
+        end = time.monotonic() + SECS
+        while time.monotonic() < end:
+            try:
+                r, w = await asyncio.wait_for(asyncio.open_connection(HOST, 8080), 5)
+                w.write(b"GET / HTTP/1.1\r\nHost: s1\r\nConnection: close\r\n\r\n"); await w.drain()
+                await asyncio.wait_for(r.read(), 5); w.close(); ok += 1
+            except Exception:
+                err += 1
+    async def main():
+        await asyncio.gather(*(one() for _ in range(CONC)))
+        print(f"client: ok={ok} err={err} conc={CONC} secs={SECS}")
+    asyncio.run(main())
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s1-server
+  namespace: skt-bench-s1
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s1-server}}
+  template:
+    metadata: {labels: {app: s1-server}}
+    spec:
+      securityContext:
+        sysctls:
+          - {name: net.core.somaxconn, value: "@SOMAXCONN@"}
+      containers:
+        - name: server
+          image: python:3.13-alpine
+          command: [python3, -u, /code/server.py]
+          ports: [{containerPort: 8080}]
+          readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
+          volumeMounts: [{name: code, mountPath: /code}]
+      volumes: [{name: code, configMap: {name: s1-code}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s1-server
+  namespace: skt-bench-s1
+spec:
+  selector: {app: s1-server}
+  ports: [{port: 8080}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: s1-client
+  namespace: skt-bench-s1
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: client
+          image: python:3.13-alpine
+          command: [python3, -u, /code/client.py]
+          env:
+            - {name: TARGET, value: s1-server}
+            - {name: CONC, value: "@CONC@"}
+            - {name: SECS, value: "@SECS@"}
+          volumeMounts: [{name: code, mountPath: /code}]
+      volumes: [{name: code, configMap: {name: s1-code}}]

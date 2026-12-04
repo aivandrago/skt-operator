@@ -1,0 +1,17 @@
+# The flood source stays up (sleep) so run.sh can find its host-side veth before the flood starts,
+# then runs iperf3 with kubectl exec.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3-flood
+  namespace: skt-bench-s3
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s3-flood}}
+  template:
+    metadata: {labels: {app: s3-flood}}
+    spec:
+      containers:
+        - name: iperf3
+          image: "@NETSHOOT@"
+          command: [sleep, infinity]

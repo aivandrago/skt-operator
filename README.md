@@ -1,0 +1,58 @@
+# skt-operator — SKT Operator (System Kernel Tuning)
+
+Kubernetes operator that finds the kernel limits nodes hit (network stack first) and fixes them safely
+by tuning kernel parameters: sysctl first (network stack), then memory, files, THP and NUMA,
+then NIC, interrupts and block devices. Boot-time settings are only recommended; security settings are never touched.
+
+It does not promise "+30% for any node". It promises:
+
+1. **Detect**: per-node eBPF and kernel-counter detectors show *where* the stack saturates
+   (accept-queue overflow, conntrack drops, softnet drops, retransmits, socket memory pressure...).
+2. **Recommend**: a rules table maps each symptom to a parameter and a safe range.
+3. **Apply safely**: `observe` → `canary` (one node) → `rollout`, with an automatic rollback when the
+   workload SLO gets worse.
+4. **Prove it**: every change is an experiment with a before/after verdict (see
+   [docs/measurement.md](docs/measurement.md)).
+
+## Components (planned)
+
+| Component | Role |
+|---|---|
+| `skt-agent` (DaemonSet) | detectors (eBPF, /proc, /sys, nstat, conntrack, ethtool stats, PSI), applies/reverts parameters (sysctl, sysfs, ethtool, irq), exports Prometheus metrics |
+| `skt-controller` | CRDs `TuningPolicy` / `TuningExperiment`, canary selection, verdicts, rollback |
+| `bench/` | reproducible load scenarios that plant each symptom on demand, with a `--fixed` run to show the parameter is the cause |
+
+## Status
+
+**M1 (node agent, observe mode).** `skt-agent` (DaemonSet) runs detectors D1–D3 on counters
+(listen queue per pod network namespace, conntrack, softnet backlog), probes which parameters exist,
+proposes tier A changes and writes nothing; `/metrics` with `hs_skt_*`, `kubectl skt report`.
+See [docs/agent.md](docs/agent.md).
+
+**M2 (applier).** The agent holds the sysctl values in its node's `NodeTuningState` (CRD, group
+`skt.hypersurgery.dev`), node scope and pod network namespaces, with a snapshot of every original on the
+host, verify after write, restore, conflict detection, owner checks (kubelet, CNI) and a kill switch; tier C
+is refused at admission. See [docs/applier.md](docs/applier.md). The controller (`TuningPolicy`) comes in M3.
+M0 (repository, CI, lab, bench S0–S4) is done.
+
+- Specification: [docs/SPEC.md](docs/SPEC.md) · measurement: [docs/measurement.md](docs/measurement.md)
+- Lab cluster: [docs/lab.md](docs/lab.md) · scenarios: [bench/README.md](bench/README.md)
+
+## Development
+
+Kubebuilder v4 layout (see [AGENTS.md](AGENTS.md) for the rules: generated files, scaffold markers,
+CLI-first). Go version from `go.mod`.
+
+```sh
+make build    # manifests, generate, fmt, vet, bin/manager
+make build-agent   # bin/skt-agent, bin/kubectl-skt
+make agent-image   # bin/skt-agent-image.tar (crane, no docker)
+make test     # unit tests with envtest
+make lint     # golangci-lint
+```
+
+CI (`.github/workflows/ci.yml`, same jobs in `.gitea/workflows/ci.yml`) runs lint, test + build and the bench syntax check on every pull request.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).

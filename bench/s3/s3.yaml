@@ -1,0 +1,37 @@
+# S3 packet rate. Small UDP packets (64 bytes) at full speed from one pod to another on the same
+# node. veth delivers through the per-CPU input backlog, which net.core.netdev_max_backlog bounds.
+# Symptom: softnet_stat "dropped" (detector D3); time_squeeze shows the budget running out.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: skt-bench-s3
+  labels: {skt.hypersurgery.dev/bench: s3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3-sink
+  namespace: skt-bench-s3
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s3-sink}}
+  template:
+    metadata: {labels: {app: s3-sink}}
+    spec:
+      containers:
+        - name: iperf3
+          image: "@NETSHOOT@"
+          command: [iperf3, -s]
+          ports: [{containerPort: 5201, protocol: UDP}, {containerPort: 5201}]
+          readinessProbe: {tcpSocket: {port: 5201}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3-sink
+  namespace: skt-bench-s3
+spec:
+  selector: {app: s3-sink}
+  ports:
+    - {name: tcp, port: 5201}
+    - {name: udp, port: 5201, protocol: UDP}

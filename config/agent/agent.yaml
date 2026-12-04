@@ -1,0 +1,134 @@
+# SKT agent, M2: detectors (M1) plus the sysctl applier. It holds the values in its node's
+# NodeTuningState (spec.parameters), with a snapshot of every original in /var/lib/skt/state.json on the
+# host, and restores them when a value leaves the spec, on the kill switch, or when the object is deleted.
+#
+# Writing a sysctl needs a writable /proc/sys, which a container only gets as `privileged`; writing one in
+# a pod's network namespace needs setns (mode B). hostPID gives the host's processes and their namespaces,
+# hostNetwork the host's sysctls and conntrack. CNI configs are read through /proc/1/root.
+#
+# To run the M1 observe mode (no writes, no privileged): add `--observe-only` to args and use the
+# securityContext in docs/agent.md.
+#
+# Before removing the agent: `kubectl delete nodetuningstates --all` and wait, so every node restores its
+# originals; the finalizer skt.hypersurgery.dev/restore keeps an object until its agent has done that.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: skt-system
+  labels:
+    app.kubernetes.io/part-of: skt-operator
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: skt-agent
+  namespace: skt-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: skt-agent
+rules:
+  # pod names and labels for the pod UIDs found in cgroups; the agent lists only its own node's pods
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  # the kill switch annotation skt.hypersurgery.dev/disabled, and the owner of the NodeTuningState
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+  # each agent creates and keeps the NodeTuningState named after its node
+  - apiGroups: [skt.hypersurgery.dev]
+    resources: [nodetuningstates]
+    verbs: [get, create, patch, update]
+  - apiGroups: [skt.hypersurgery.dev]
+    resources: [nodetuningstates/status]
+    verbs: [get, update, patch]
+  # audit trail: Applied, Restored, Conflict, WriteFailed, Rebooted
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: skt-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: skt-agent
+subjects:
+  - kind: ServiceAccount
+    name: skt-agent
+    namespace: skt-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: skt-agent
+  namespace: skt-system
+  labels:
+    app.kubernetes.io/name: skt-agent
+    app.kubernetes.io/part-of: skt-operator
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: skt-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 10%
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: skt-agent
+        app.kubernetes.io/part-of: skt-operator
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9810"
+    spec:
+      serviceAccountName: skt-agent
+      hostPID: true
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      priorityClassName: system-node-critical
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: agent
+          image: hypersurgery.dev/skt-agent:dev
+          imagePullPolicy: IfNotPresent
+          command: ["/skt-agent"]
+          args: ["--listen=:9810", "--interval=10s", "--state=/var/lib/skt/state.json"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: http
+              containerPort: 9810
+          readinessProbe:
+            httpGet: {path: /healthz, port: 9810}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 9810}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/skt
+      volumes:
+        # the snapshot store survives agent restarts and reboots; it is the only thing the agent writes
+        - name: state
+          hostPath:
+            path: /var/lib/skt
+            type: DirectoryOrCreate

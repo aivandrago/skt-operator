@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# A new push supersedes the previous run of the same branch.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Same jobs as .gitea/workflows/ci.yml, on GitHub-hosted runners. No kind, no e2e here.
+# Bench scenarios need the lab cluster (see docs/lab.md); bench runs are manual for now.
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make lint
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test
+      - run: make build
+      - run: make build-agent
+      # Generated files must be committed: manifests and DeepCopy code match the markers.
+      - run: git diff --exit-code
+
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: for f in bench/*.sh bench/*/*.sh; do bash -n "$f" || exit 1; echo "ok $f"; done
+      - name: Manifests parse
+        run: |
+          python3 - <<'EOF'
+          import glob, sys
+          try:
+              import yaml
+          except ImportError:
+              print("PyYAML missing: skipped"); sys.exit(0)
+          bad = 0
+          for f in sorted(glob.glob("bench/*/*.yaml") + glob.glob("config/agent/*.yaml")):
+              try:
+                  docs = [d for d in yaml.safe_load_all(open(f)) if d]
+                  assert all("apiVersion" in d and "kind" in d for d in docs), "kind/apiVersion missing"
+                  print("ok", f, len(docs), "objects")
+              except Exception as e:
+                  bad += 1; print("BAD", f, e)
+          sys.exit(1 if bad else 0)
+          EOF

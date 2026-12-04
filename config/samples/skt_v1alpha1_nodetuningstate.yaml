@@ -1,0 +1,25 @@
+# The agent creates one NodeTuningState per node, named after the node, and fills its status.
+# The controller (M3) will write spec.parameters from TuningPolicy experiments; until then they are set by
+# hand, for example with `kubectl edit nts <node>` or `kubectl apply` of an object like this one.
+apiVersion: skt.hypersurgery.dev/v1alpha1
+kind: NodeTuningState
+metadata:
+  labels:
+    app.kubernetes.io/name: skt-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: skt-lab # the node's name
+spec:
+  parameters:
+    # node scope: the host network namespace
+    - key: net.core.netdev_max_backlog
+      value: "2000"
+      experiment: manual-1
+    # pod scope (mode B): written into the network namespace of every matching pod on this node
+    - key: net.core.somaxconn
+      value: "8192"
+      scope: pod
+      namespace: bench
+      podSelector:
+        matchLabels:
+          app: listen-queue
+      experiment: manual-1

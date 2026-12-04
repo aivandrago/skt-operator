@@ -1,0 +1,66 @@
+# S2 Service fan-out. One backend behind @SERVICES@ Services (kube-proxy iptables), a client opening
+# short connections round-robin over their ClusterIPs. Every connection leaves a TIME_WAIT entry in
+# the node's conntrack table for 120 s. Symptom: conntrack drop / insert_failed (detector D2).
+# The Services themselves are created by run.sh (svc-0 ... svc-N); the client reads their IPs from
+# the "targets" ConfigMap.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: skt-bench-s2
+  labels: {skt.hypersurgery.dev/bench: s2}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: s2-code
+  namespace: skt-bench-s2
+data:
+  server.py: |
+    import socketserver
+    class H(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.recv(256)
+            self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    socketserver.ThreadingTCPServer.request_queue_size = 4096
+    socketserver.ThreadingTCPServer(("0.0.0.0", 8080), H).serve_forever()
+  client.py: |
+    import asyncio, os, time
+    IPS = open("/targets/ips").read().split()
+    CONC, SECS = int(os.environ["CONC"]), float(os.environ["SECS"])
+    ok = err = 0; n = 0
+    async def one():
+        global ok, err, n
+        end = time.monotonic() + SECS
+        while time.monotonic() < end:
+            ip = IPS[n % len(IPS)]; n += 1
+            try:
+                r, w = await asyncio.wait_for(asyncio.open_connection(ip, 8080), 2)
+                w.write(b"GET / HTTP/1.1\r\nHost: s2\r\nConnection: close\r\n\r\n"); await w.drain()
+                await asyncio.wait_for(r.read(), 2); w.close(); ok += 1
+            except Exception:
+                err += 1
+    async def main():
+        await asyncio.gather(*(one() for _ in range(CONC)))
+        print(f"client: ok={ok} err={err} services={len(IPS)} conc={CONC} secs={SECS}")
+    asyncio.run(main())
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s2-backend
+  namespace: skt-bench-s2
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s2-backend}}
+  template:
+    metadata: {labels: {app: s2-backend}}
+    spec:
+      containers:
+        - name: server
+          image: python:3.13-alpine
+          command: [python3, -u, /code/server.py]
+          ports: [{containerPort: 8080}]
+          readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
+          volumeMounts: [{name: code, mountPath: /code}]
+      volumes: [{name: code, configMap: {name: s2-code}}]
