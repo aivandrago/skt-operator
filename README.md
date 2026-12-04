@@ -65,3 +65,5 @@ CI (`.github/workflows/ci.yml`, same jobs in `.gitea/workflows/ci.yml`) runs lin
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE).
+The eBPF program `internal/bpf/skt.bpf.c` (and its compiled object) is dual-licensed GPL-2.0-only OR
+BSD-2-Clause, as the kernel requires a GPL-compatible license for the helpers it uses.

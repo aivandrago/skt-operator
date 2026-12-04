@@ -27,6 +27,9 @@ import (
 	"github.com/go-logr/logr"
 )
 
+// widerDefaultRange is the default 32768–60999 doubled.
+const widerDefaultRange = "9072 65535"
+
 const tcpHeader = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 
 // tcpLines are TIME_WAIT (06) sockets from local ports to remote; one ESTABLISHED (01) socket is added.
@@ -66,7 +69,7 @@ func TestSteps(t *testing.T) {
 		want   string
 		ok     bool
 	}{
-		{32768, 60999, "9072 65535", true},
+		{32768, 60999, widerDefaultRange, true},
 		{9072, 65535, "1024 65535", true},
 		{1024, 65535, "", false},
 		{60000, 61023, "63488 65535", true},
@@ -143,7 +146,7 @@ func TestAgentM4Detectors(t *testing.T) {
 		got[rc.Key] = rc
 	}
 	for k, v := range map[string]string{
-		KeyPortRange: "9072 65535", KeyTwReuse: "1", KeyTCPMem: "184320 209715 209715",
+		KeyPortRange: widerDefaultRange, KeyTwReuse: "1", KeyTCPMem: "184320 209715 209715",
 		KeyTCPRmem: "4096 131072 12582912",
 	} {
 		if got[k].To != v {

@@ -31,6 +31,8 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+
+	"hypersurgery.dev/skt-operator/internal/bpf"
 )
 
 // PodRef names a pod.
@@ -46,6 +48,15 @@ type PodResolver interface {
 	Pod(uid string) (PodRef, bool)
 }
 
+// BPFSource is the loaded eBPF probes (internal/bpf); nil means counters-only.
+type BPFSource interface {
+	Stats() (map[uint64]bpf.Stats, error)
+	Prune(live map[uint64]bool) error
+}
+
+// minRetransSamples: below this many sampled retransmits in a window the D6 gauges keep their last values.
+const minRetransSamples = 10
+
 // Agent samples the node every Interval and keeps the latest Report.
 type Agent struct {
 	Proc     string // host procfs as the agent sees it (hostPID), normally /proc
@@ -55,11 +66,14 @@ type Agent struct {
 	Interval time.Duration
 	Pods     PodResolver
 	Log      logr.Logger
+	BPF      BPFSource
 
 	mu          sync.Mutex
 	series      map[string]*Series
 	meta        map[string]seriesMeta
 	notes       map[string]string
+	bpfPrev     map[uint64]bpf.Stats
+	bpfGauges   map[uint64]map[string]float64
 	activations map[string]int
 	errors      map[string]int
 	lastErr     string
@@ -77,6 +91,8 @@ func (a *Agent) init() {
 		a.series = map[string]*Series{}
 		a.meta = map[string]seriesMeta{}
 		a.notes = map[string]string{}
+		a.bpfPrev = map[uint64]bpf.Stats{}
+		a.bpfGauges = map[uint64]map[string]float64{}
 		a.activations = map[string]int{}
 		a.errors = map[string]int{}
 		a.started = time.Now()
@@ -138,8 +154,16 @@ func (a *Agent) Sample(at time.Time) {
 	if err != nil {
 		a.fail("netns", err)
 	}
+	var bstats map[uint64]bpf.Stats
+	if a.BPF != nil {
+		if bstats, err = a.BPF.Stats(); err != nil {
+			a.fail("ebpf", err)
+		}
+	}
+	live := map[uint64]bool{}
 	var host Netns
 	for _, ns := range nss {
+		live[ns.Inode] = true
 		if ns.Host {
 			host = ns
 		}
@@ -150,16 +174,31 @@ func (a *Agent) Sample(at time.Time) {
 		if snmp, err := readFileWith(fmt.Sprintf("%s/%d/net/snmp", a.Proc, ns.PID), ParseNetstat); err == nil {
 			maps.Copy(ctr, snmp)
 		}
+		g6 := a.bpfFeed(ns.Inode, bstats, ctr)
 		m := seriesMeta{ns: ns, host: ns.Host}
 		ino := strconv.FormatUint(ns.Inode, 10)
 		for _, d := range netnsDetectors {
 			key := d + "/" + ino
 			seen[key] = true
 			var g map[string]float64
-			if d == DetEphemeralPorts {
+			switch d {
+			case DetEphemeralPorts:
 				g = a.timeWait(key, m)
+			case DetRetransmits:
+				g = g6
 			}
 			a.feed(at, key, d, m, ctr, g)
+		}
+	}
+	for ino := range a.bpfPrev {
+		if !live[ino] {
+			delete(a.bpfPrev, ino)
+			delete(a.bpfGauges, ino)
+		}
+	}
+	if a.BPF != nil && len(nss) > 0 {
+		if err := a.BPF.Prune(live); err != nil {
+			a.fail("ebpf", err)
 		}
 	}
 	hostMeta := seriesMeta{ns: host, host: true}
@@ -193,6 +232,30 @@ func (a *Agent) Sample(at time.Time) {
 		}
 	}
 	a.report = a.build(at, len(nss))
+}
+
+// bpfFeed adds the eBPF counter of a namespace to its counters and returns its D6 gauges: the median
+// RTT and the window-limited share of the retransmits sampled since the last sample.
+func (a *Agent) bpfFeed(ino uint64, stats map[uint64]bpf.Stats, ctr map[string]uint64) map[string]float64 {
+	if a.BPF == nil || stats == nil {
+		return nil
+	}
+	cur := stats[ino] // zero while the namespace had no event
+	ctr[CtrEaddrnotavail] = cur.Eaddrnotavail
+	prev, had := a.bpfPrev[ino]
+	a.bpfPrev[ino] = cur
+	if had && cur.Retrans >= prev.Retrans && cur.Retrans-prev.Retrans >= minRetransSamples {
+		n := cur.Retrans - prev.Retrans
+		hist := make([]uint64, bpf.RTTBuckets)
+		for i := range hist {
+			hist[i] = cur.RTT[i] - min(prev.RTT[i], cur.RTT[i])
+		}
+		a.bpfGauges[ino] = map[string]float64{
+			GaugeRTTms:      bpf.MedianRTTms(hist),
+			GaugeWndLimited: float64(cur.WndLimited-min(prev.WndLimited, cur.WndLimited)) / float64(n),
+		}
+	}
+	return a.bpfGauges[ino]
 }
 
 // netnsDetectors read the per-namespace TCP counters (netstat + snmp); D2 and D3 are node-wide.
@@ -251,7 +314,7 @@ func (a *Agent) build(at time.Time, namespaces int) Report {
 	_, btfErr := os.Stat(a.Sys + "/kernel/btf/vmlinux")
 	r := Report{
 		Node: a.Node, AgentVersion: a.Version, Mode: "observe", Kernel: kernel, BTF: btfErr == nil,
-		CountersOnly: true, Started: a.started, Updated: at, IntervalSeconds: a.Interval.Seconds(),
+		CountersOnly: a.BPF == nil, Started: a.started, Updated: at, IntervalSeconds: a.Interval.Seconds(),
 		Namespaces: namespaces, Activations: map[string]int{}, Errors: map[string]int{}, LastError: a.lastErr,
 		Capabilities: a.probe(),
 	}
@@ -275,6 +338,9 @@ func (a *Agent) build(at time.Time, namespaces int) Report {
 		}
 		if s.Detector == DetRetransmits && s.Gauges[GaugeRTTms] == 0 {
 			sym.Note = "RTT and window limits need the eBPF probe; no change is proposed without them"
+			if a.BPF != nil {
+				sym.Note = "too few retransmits sampled for an RTT yet"
+			}
 		}
 		if !m.host {
 			sym.Scope, sym.Pod = ScopeNetns, a.podName(m.ns.PodUID)

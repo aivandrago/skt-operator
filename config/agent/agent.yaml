@@ -126,9 +126,16 @@ spec:
           volumeMounts:
             - name: state
               mountPath: /var/lib/skt
+            # eBPF probes (D4, D6) attach to tracepoints, which are looked up in tracefs
+            - name: tracefs
+              mountPath: /sys/kernel/tracing
+              readOnly: true
       volumes:
         # the snapshot store survives agent restarts and reboots; it is the only thing the agent writes
         - name: state
           hostPath:
             path: /var/lib/skt
             type: DirectoryOrCreate
+        - name: tracefs
+          hostPath:
+            path: /sys/kernel/tracing

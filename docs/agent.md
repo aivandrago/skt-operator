@@ -13,6 +13,9 @@ Every 10 s, on every node (DaemonSet):
 | D1 `listen-queue` | `TcpExt ListenOverflows`, `ListenDrops` from `/proc/<pid>/net/netstat`, **per network namespace** (host and every pod) | ≥ 1/s | `net.core.somaxconn`, `net.ipv4.tcp_max_syn_backlog` in that pod's namespace, 4096–65535 |
 | D2 `conntrack` | `/proc/net/stat/nf_conntrack` `drop + early_drop + insert_failed`; `nf_conntrack_count / max` | ≥ 1/s, or table ≥ 80% full | `nf_conntrack_max` up to 2% of RAM at ≈ 300 B/entry; `hashsize` = max/4 |
 | D3 `softnet` | `/proc/net/softnet_stat` `dropped`, `time_squeeze` (sum over CPUs) | dropped ≥ 1/s, or squeeze ≥ 50/s | `netdev_max_backlog` 1000–32768 (drops), `netdev_budget` 300–1200 (squeeze) |
+| D4 `ephemeral-ports` | TIME_WAIT sockets per remote endpoint from `/proc/<pid>/net/tcp` + `tcp6`, over the namespace's `ip_local_port_range`; eBPF: `connect()` returning `EADDRNOTAVAIL` | busiest destination ≥ 50% of the range, or any `EADDRNOTAVAIL` | `ip_local_port_range` ×2 ports (ends at 65535, never below 1024), `tcp_tw_reuse=1`; the reason asks the client for keep-alive or a pool |
+| D5 `socket-memory` | `TcpExt TCPMemoryPressures`, `TCPAbortOnMemory`, `PruneCalled`, `RcvPruned`, per namespace | pressure or abort > 0, pruned > 0, prune ≥ 1/s | `tcp_mem` ×2 (high ≤ 10% RAM, node); `tcp_rmem` max ×2 (≤ 64 MiB) |
+| D6 `retransmits` | `Tcp RetransSegs / OutSegs` from `/proc/<pid>/net/snmp`; eBPF: smoothed RTT and window-limited share of the retransmitting connections | ≥ 1% at ≥ 100 segments/s | only for a long, window-limited path (median RTT ≥ 20 ms, ≥ 50% window-limited): `tcp_congestion_control=bbr` (if available), `default_qdisc=fq` (if `sch_fq` exists), `tcp_slow_start_after_idle=0`. Counters-only: the symptom is shown, nothing proposed |
 
 A symptom clears after 6 quiet windows (60 s) and stays in the report for 15 min after it was last seen.
 A counter that goes down (namespace gone, module reloaded) resets the baseline instead of giving a rate.
@@ -23,7 +26,28 @@ Pod names come from the pod UID in `/proc/<pid>/cgroup` (cgroupfs and systemd dr
 node's pods every 30 s.
 
 The **capability probe** reports, per catalogue parameter, whether it exists on the node, its host value and
-its scope. Kernel version and BTF availability are reported too; M1 is counters-only (no eBPF).
+its scope. Kernel version and BTF availability are reported too.
+
+### eBPF probes (M4)
+
+`internal/bpf/skt.bpf.c`, CO-RE (needs BTF, kernel ≥ 5.8), loaded at start (`--ebpf`, default on). Without
+BTF or the rights the agent logs it and runs counters-only (`counters_only: true` in the report).
+
+| Probe | Attach | Gives |
+|---|---|---|
+| `skt_connect_exit` | tracepoint `syscalls/sys_exit_connect` | count of `EADDRNOTAVAIL` per network namespace (D4) |
+| `skt_retransmit` | `tp_btf/tcp_retransmit_skb` | per namespace: retransmits, a log2 histogram of their smoothed RTT, and how many were limited by the receive window or the send buffer (`chrono_type`) (D6) |
+
+Only retransmits are sampled: they are the connections D6 judges, and a probe per segment (`tcp_probe`)
+would cost too much on a busy node. The agent turns the per-window difference of the histogram into a
+median RTT once at least 10 retransmits were sampled, and keeps the last value through quiet windows.
+Entries of namespaces that are gone are deleted every sample.
+
+The object is committed; `make bpf` (hack/bpf-build.sh) rebuilds it with clang, or as root in a throwaway
+Alpine root file system, and the build is reproducible. `SKT_BPF_TEST=1 go test ./internal/bpf/` loads the
+probes into the running kernel (root), runs out of ports in a fresh namespace and checks the count: run it
+on a lab or CI VM, not on a production host. The DaemonSet mounts the host's tracefs read-only for the
+tracepoint lookup.
 
 ## Output
 

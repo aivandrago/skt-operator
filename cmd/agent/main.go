@@ -43,6 +43,7 @@ import (
 
 	sktv1alpha1 "hypersurgery.dev/skt-operator/api/v1alpha1"
 	"hypersurgery.dev/skt-operator/internal/agent"
+	"hypersurgery.dev/skt-operator/internal/bpf"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -60,8 +61,10 @@ func main() {
 		node        = flag.String("node-name", os.Getenv("NODE_NAME"), "node name (env NODE_NAME)")
 		noKube      = flag.Bool("no-kube", false, "run without the API server: detectors only")
 		observeOnly = flag.Bool("observe-only", false, "never write a kernel parameter (M1 behaviour)")
-		statePath   = flag.String("state", "/var/lib/skt/state.json", "snapshot store on the host")
-		cniDirs     = flag.String("cni-conf-dirs",
+		useBPF      = flag.Bool("ebpf", true,
+			"load the eBPF probes (D4 EADDRNOTAVAIL, D6 RTT); without BTF the agent runs counters-only")
+		statePath = flag.String("state", "/var/lib/skt/state.json", "snapshot store on the host")
+		cniDirs   = flag.String("cni-conf-dirs",
 			"/proc/1/root/etc/cni/net.d,/proc/1/root/var/lib/rancher/k3s/agent/etc/cni/net.d",
 			"CNI config directories, for owner checks")
 	)
@@ -79,6 +82,16 @@ func main() {
 	defer stop()
 
 	a := &agent.Agent{Proc: *proc, Sys: *sys, Node: *node, Version: version, Interval: *interval, Log: log}
+	if *useBPF {
+		probes, err := bpf.Load()
+		if err != nil {
+			log.Info("Running in counters-only mode: could not load the eBPF probes", "error", err.Error())
+		} else {
+			defer func() { _ = probes.Close() }()
+			a.BPF = probes
+			log.Info("Loaded the eBPF probes")
+		}
+	}
 	mode := "observe"
 	if !*noKube {
 		cfg, err := rest.InClusterConfig()
