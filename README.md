@@ -44,6 +44,7 @@ scipy analysis on 13 fixtures). `kubectl skt experiments | approve | abort`. See
 
 - Specification: [docs/SPEC.md](docs/SPEC.md) · measurement: [docs/measurement.md](docs/measurement.md)
 - Lab cluster: [docs/lab.md](docs/lab.md) · scenarios: [bench/README.md](bench/README.md)
+- GPU nodes (module, in design): [docs/gpu.md](docs/gpu.md)
 
 ## Development
 

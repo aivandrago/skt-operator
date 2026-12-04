@@ -359,6 +359,8 @@ What can be tuned depends on where the node runs; the capability map shows it pe
 | M7 | v3: `ethtool` and `irq` appliers, D15–D19, disruptive windows with drain, irqbalance integration | S8 fixed on bare metal and on one cloud VM type; no link flap outside the window |
 | M8 | Tier B reports R1–R4 | reports reviewed with 2 pilot users |
 
+GPU nodes are a module with their own G-series milestones (G0–G3): [gpu.md](gpu.md).
+
 ## 17. Reference lab scenarios (bench/)
 
 - S0 control: a healthy cluster, to check that no symptoms and no false recommendations appear.
