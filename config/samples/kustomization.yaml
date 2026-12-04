@@ -1,4 +1,6 @@
 ## Append samples of your project ##
 resources:
 - skt_v1alpha1_nodetuningstate.yaml
+- skt_v1alpha1_tuningpolicy.yaml
+- skt_v1alpha1_tuningexperiment.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples

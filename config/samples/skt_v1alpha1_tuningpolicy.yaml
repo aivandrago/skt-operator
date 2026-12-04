@@ -1,0 +1,45 @@
+apiVersion: skt.hypersurgery.dev/v1alpha1
+kind: TuningPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: skt-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: api-pool
+spec:
+  # the pool; canary and control are picked among these nodes
+  nodeSelector:
+    matchLabels:
+      pool: api
+  # netns-scoped keys go into the pods of this selector
+  podSelector:
+    matchLabels:
+      app: api
+  # observe | canary | rollout
+  mode: canary
+  approval: manual
+  allow:
+    - net.core.somaxconn
+    - net.ipv4.tcp_max_syn_backlog
+    - net.core.netdev_max_backlog
+  bounds:
+    sysctl:net.core.somaxconn:
+      max: 65535
+  canary:
+    nodes: 1
+    minDuration: 1h
+    minRequests: 10000
+  slo:
+    prometheus:
+      url: http://prometheus-operated.monitoring:9090
+    # every query returns one series per node (label "node")
+    latency:
+      query: histogram_quantile(0.99, sum by (node, le) (rate(http_request_duration_seconds_bucket{app="api"}[1m])))
+      maxRegressionPercent: 10
+    errors:
+      query: sum by (node) (rate(http_requests_total{app="api",code=~"5.."}[1m])) / sum by (node) (rate(http_requests_total{app="api"}[1m]))
+      maxIncreasePP: "0.5"
+    requests:
+      query: sum by (node) (rate(http_requests_total{app="api"}[1m]))
+  rollback:
+    consecutiveWindows: 3
+    window: 30s

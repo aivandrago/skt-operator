@@ -3,6 +3,8 @@
 # It should be run by config/default
 resources:
 - bases/skt.hypersurgery.dev_nodetuningstates.yaml
+- bases/skt.hypersurgery.dev_tuningpolicies.yaml
+- bases/skt.hypersurgery.dev_tuningexperiments.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

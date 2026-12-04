@@ -14,7 +14,7 @@ It does not promise "+30% for any node". It promises:
 4. **Prove it**: every change is an experiment with a before/after verdict (see
    [docs/measurement.md](docs/measurement.md)).
 
-## Components (planned)
+## Components
 
 | Component | Role |
 |---|---|
@@ -32,8 +32,15 @@ See [docs/agent.md](docs/agent.md).
 **M2 (applier).** The agent holds the sysctl values in its node's `NodeTuningState` (CRD, group
 `skt.hypersurgery.dev`), node scope and pod network namespaces, with a snapshot of every original on the
 host, verify after write, restore, conflict detection, owner checks (kubelet, CNI) and a kill switch; tier C
-is refused at admission. See [docs/applier.md](docs/applier.md). The controller (`TuningPolicy`) comes in M3.
-M0 (repository, CI, lab, bench S0–S4) is done.
+is refused at admission. See [docs/applier.md](docs/applier.md).
+
+**M3 (controller).** `skt-controller` reads a `TuningPolicy` (node pool, allow-list, bounds, SLO queries),
+proposes a `TuningExperiment` from the agents' recommendations, writes the change into the canary nodes'
+`NodeTuningState`, compares canary with control from Prometheus every window, rolls back after
+`consecutiveWindows` bad windows (≤ 60 s to originals restored, tested) and gives a verdict
+(`improved` / `neutral` / `regressed` / `inconclusive`, paired bootstrap 95% CI, cross-checked against a
+scipy analysis on 13 fixtures). `kubectl skt experiments | approve | abort`. See
+[docs/controller.md](docs/controller.md). M0 (repository, CI, lab, bench S0–S4) is done.
 
 - Specification: [docs/SPEC.md](docs/SPEC.md) · measurement: [docs/measurement.md](docs/measurement.md)
 - Lab cluster: [docs/lab.md](docs/lab.md) · scenarios: [bench/README.md](bench/README.md)
@@ -47,6 +54,7 @@ CLI-first). Go version from `go.mod`.
 make build    # manifests, generate, fmt, vet, bin/manager
 make build-agent   # bin/skt-agent, bin/kubectl-skt
 make agent-image   # bin/skt-agent-image.tar (crane, no docker)
+make controller-image   # bin/skt-controller-image.tar
 make test     # unit tests with envtest
 make lint     # golangci-lint
 ```

@@ -22,6 +22,12 @@ resources:
 # default, aiding admins in cluster management. Those roles are
 # not used by the skt-operator itself. You can comment the following lines
 # if you do not want those helpers be installed with your Project.
+- tuningexperiment_admin_role.yaml
+- tuningexperiment_editor_role.yaml
+- tuningexperiment_viewer_role.yaml
+- tuningpolicy_admin_role.yaml
+- tuningpolicy_editor_role.yaml
+- tuningpolicy_viewer_role.yaml
 - nodetuningstate_admin_role.yaml
 - nodetuningstate_editor_role.yaml
 - nodetuningstate_viewer_role.yaml

@@ -1,0 +1,286 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: tuningexperiments.skt.hypersurgery.dev
+spec:
+  group: skt.hypersurgery.dev
+  names:
+    kind: TuningExperiment
+    listKind: TuningExperimentList
+    plural: tuningexperiments
+    shortNames:
+    - tx
+    singular: tuningexperiment
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.policy
+      name: Policy
+      type: string
+    - jsonPath: .spec.detector
+      name: Detector
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.verdict
+      name: Verdict
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: 'TuningExperiment is one measured change: canary against control,
+          a verdict, rollout or rollback.'
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of TuningExperiment
+            properties:
+              abort:
+                description: abort restores every node and ends the experiment as
+                  RolledBack.
+                type: boolean
+              approved:
+                description: 'approved starts the canary (approval: manual).'
+                type: boolean
+              detector:
+                description: 'detector whose symptom the change addresses: one detector''s
+                  parameter group per experiment.'
+                type: string
+              hypothesis:
+                description: hypothesis in words, e.g. "ListenOverflows on 3 nodes;
+                  somaxconn 4096 -> 8192".
+                type: string
+              parameters:
+                items:
+                  description: ExperimentParameter is one value the experiment changes.
+                  properties:
+                    backend:
+                      default: sysctl
+                      enum:
+                      - sysctl
+                      type: string
+                    from:
+                      description: |-
+                        from is the value the agent saw when it proposed the change (informational; the agent keeps the real
+                        original per node).
+                      type: string
+                    key:
+                      maxLength: 128
+                      type: string
+                    scope:
+                      default: node
+                      enum:
+                      - node
+                      - pod
+                      type: string
+                    to:
+                      minLength: 1
+                      type: string
+                  required:
+                  - key
+                  - to
+                  type: object
+                maxItems: 8
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              policy:
+                description: policy that owns the experiment.
+                type: string
+              rolloutApproved:
+                description: 'rolloutApproved starts the rollout after "improved"
+                  (approval: manual, mode: rollout).'
+                type: boolean
+            required:
+            - detector
+            - parameters
+            - policy
+            type: object
+          status:
+            description: status defines the observed state of TuningExperiment
+            properties:
+              appliedAt:
+                description: 'appliedAt: the canary agents reported every value held.'
+                format: date-time
+                type: string
+              badWindows:
+                description: badWindows in a row, for the rollback trigger.
+                format: int32
+                type: integer
+              canaryNodes:
+                items:
+                  type: string
+                type: array
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              controlNodes:
+                items:
+                  type: string
+                type: array
+              lastCheck:
+                description: lastCheck of the guard rails.
+                format: date-time
+                type: string
+              phase:
+                type: string
+              reason:
+                type: string
+              rollback:
+                description: RollbackStatus records a guard-rail rollback.
+                properties:
+                  reason:
+                    type: string
+                  restoredAt:
+                    description: 'restoredAt: every affected node''s agent reported
+                      the originals back (NodeTuningState status).'
+                    format: date-time
+                    type: string
+                  seconds:
+                    description: seconds from trigger to restored; the target is ≤
+                      60 (SPEC §12.8).
+                    type: string
+                  triggeredAt:
+                    format: date-time
+                    type: string
+                required:
+                - reason
+                - triggeredAt
+                type: object
+              rolledOutNodes:
+                description: rolledOutNodes hold the values after the rollout.
+                items:
+                  type: string
+                type: array
+              slo:
+                items:
+                  description: Comparison is canary against control for one metric.
+                  properties:
+                    canary:
+                      type: string
+                    ci95:
+                      description: ci95 of the delta, e.g. "[-21.0%, -13.9%]".
+                      type: string
+                    control:
+                      type: string
+                    delta:
+                      description: delta of canary against control, e.g. "-17.5%"
+                        or "+0.20pp".
+                      type: string
+                    metric:
+                      type: string
+                    samples:
+                      format: int32
+                      type: integer
+                  required:
+                  - metric
+                  type: object
+                type: array
+              symptom:
+                description: SymptomChange is the canary's symptom rate before and
+                  during the experiment.
+                properties:
+                  after:
+                    type: string
+                  before:
+                    type: string
+                  metric:
+                    type: string
+                required:
+                - metric
+                type: object
+              verdict:
+                type: string
+              windowEnd:
+                format: date-time
+                type: string
+              windowStart:
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

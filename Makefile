@@ -121,6 +121,10 @@ build-agent: fmt vet ## Build the node agent (skt-agent) and the kubectl plugin 
 agent-image: ## Build the agent image as an OCI tarball with crane (no container daemon): bin/skt-agent-image.tar.
 	bash hack/agent-image.sh
 
+.PHONY: controller-image
+controller-image: ## Build the controller image the same way: bin/skt-controller-image.tar.
+	BIN=manager PKG=./cmd bash hack/agent-image.sh bin/skt-controller-image.tar hypersurgery.dev/skt-controller:dev
+
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
 	go run ./cmd/main.go

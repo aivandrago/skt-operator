@@ -1,0 +1,41 @@
+{
+ "name": "too-few-windows",
+ "canaryLatency": [
+  0.036507,
+  0.036534,
+  0.035842,
+  0.03422,
+  0.033703,
+  0.033603
+ ],
+ "controlLatency": [
+  0.047316,
+  0.04822,
+  0.048083,
+  0.050672,
+  0.049382,
+  0.050317
+ ],
+ "canaryErrors": [
+  0.001828,
+  0.001974,
+  0.001514,
+  0.001433,
+  0.002153,
+  0.001074
+ ],
+ "controlErrors": [
+  0.001911,
+  0.002213,
+  0.001507,
+  0.001444,
+  0.00162,
+  0.002324
+ ],
+ "symptomBefore": 120.0,
+ "symptomAfter": 0.0,
+ "enoughRequests": true,
+ "maxErrorIncrease": 0.005,
+ "manual": "inconclusive",
+ "manualStats": {}
+}

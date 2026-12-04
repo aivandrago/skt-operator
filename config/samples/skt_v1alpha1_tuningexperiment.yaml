@@ -1,0 +1,20 @@
+# Normally the controller creates experiments from a TuningPolicy; this one shows the shape.
+apiVersion: skt.hypersurgery.dev/v1alpha1
+kind: TuningExperiment
+metadata:
+  labels:
+    app.kubernetes.io/name: skt-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: api-pool-listen-queue-sample
+spec:
+  policy: api-pool
+  detector: listen-queue
+  hypothesis: "listen-queue on 1 of 4 node(s); net.core.somaxconn 4096 -> 8192"
+  parameters:
+    - backend: sysctl
+      key: net.core.somaxconn
+      from: "4096"
+      to: "8192"
+      scope: pod
+  # kubectl skt approve api-pool-listen-queue-sample
+  approved: false

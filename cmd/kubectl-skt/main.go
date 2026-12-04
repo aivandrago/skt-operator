@@ -14,8 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// kubectl-skt is the kubectl plugin of SKT Operator: `kubectl skt report` reads every agent's report
-// through the API server (pods/proxy), so it needs no extra network access to the nodes.
+// kubectl-skt is the kubectl plugin of SKT Operator. `kubectl skt report` reads every agent's report
+// through the API server (pods/proxy), so it needs no extra network access to the nodes; `experiments`,
+// `approve` and `abort` work on TuningExperiments.
 package main
 
 import (
@@ -31,21 +32,36 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"hypersurgery.dev/skt-operator/internal/agent"
 	"hypersurgery.dev/skt-operator/internal/cli"
 )
 
-const usage = `Usage: kubectl skt report [flags]
+const usage = `Usage:
+  kubectl skt report [flags]              kernel symptoms and tier A recommendations from every agent
+  kubectl skt experiments [name]          TuningExperiments, or one in full
+  kubectl skt approve [--rollout] <name>  start the canary, or (--rollout) the rollout after "improved"
+  kubectl skt abort <name>                restore every node and end the experiment
 
-Shows kernel symptoms and tier A recommendations from every SKT agent.
-
-Flags:
+Flags of report:
 `
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "report" {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "report":
+	case "experiments", "experiment", "tx":
+		experiments(restConfig(""), os.Args[2:])
+		return
+	case "approve", verbAbort:
+		decide(restConfig(""), os.Args[1], os.Args[2:])
+		return
+	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -57,12 +73,7 @@ func main() {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage); fs.PrintDefaults() }
 	_ = fs.Parse(os.Args[2:])
 
-	rules := clientcmd.NewDefaultClientConfigLoadingRules()
-	rules.ExplicitPath = *kubeconfig
-	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{}).ClientConfig()
-	if err != nil {
-		fail(err)
-	}
+	cfg := restConfig(*kubeconfig)
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		fail(err)
@@ -127,6 +138,18 @@ func collect(ctx context.Context, cs kubernetes.Interface, ns, node string) ([]c
 	}
 	slices.SortFunc(results, func(a, b cli.NodeResult) int { return strings.Compare(a.Node, b.Node) })
 	return results, nil
+}
+
+const verbAbort = "abort"
+
+func restConfig(kubeconfig string) *rest.Config {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	rules.ExplicitPath = kubeconfig
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{}).ClientConfig()
+	if err != nil {
+		fail(err)
+	}
+	return cfg
 }
 
 func fail(err error) {

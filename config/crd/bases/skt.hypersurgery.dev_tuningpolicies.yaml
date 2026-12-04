@@ -1,0 +1,430 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: tuningpolicies.skt.hypersurgery.dev
+spec:
+  group: skt.hypersurgery.dev
+  names:
+    kind: TuningPolicy
+    listKind: TuningPolicyList
+    plural: tuningpolicies
+    shortNames:
+    - tp
+    singular: tuningpolicy
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.mode
+      name: Mode
+      type: string
+    - jsonPath: .status.nodes
+      name: Nodes
+      type: integer
+    - jsonPath: .status.activeExperiment
+      name: Experiment
+      type: string
+    - jsonPath: .status.lastVerdict
+      name: Verdict
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: TuningPolicy says which nodes may be tuned, which parameters,
+          and how a change is judged.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of TuningPolicy
+            properties:
+              allow:
+                description: |-
+                  allow is the explicit allow-list of tier A parameters, `backend:key` or a plain sysctl key.
+                  Anything else stays recommend-only.
+                items:
+                  maxLength: 160
+                  type: string
+                  x-kubernetes-validations:
+                  - message: 'tier C key: never managed by SKT (SPEC §7)'
+                    rule: '!(self.replace(''sysctl:'', '''') in [''kernel.panic'',
+                      ''kernel.panic_on_oops'', ''vm.panic_on_oom'', ''vm.overcommit_memory'',
+                      ''kernel.keys.root_maxkeys'', ''kernel.keys.root_maxbytes'',
+                      ''net.ipv4.ip_forward'', ''net.ipv6.conf.all.forwarding'', ''net.bridge.bridge-nf-call-iptables'',
+                      ''net.ipv4.conf.all.rp_filter'', ''net.ipv4.tcp_syncookies'',
+                      ''kernel.kptr_restrict'', ''kernel.dmesg_restrict'', ''kernel.yama.ptrace_scope'',
+                      ''kernel.unprivileged_bpf_disabled'', ''net.core.bpf_jit_harden'',
+                      ''kernel.randomize_va_space''])'
+                  - message: 'tier C key: rp_filter is never managed by SKT (SPEC
+                      §7)'
+                    rule: '!self.matches(''^(sysctl:)?net[.]ipv4[.]conf[.].+[.]rp_filter$'')'
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
+              approval:
+                default: manual
+                description: |-
+                  approval: manual (default) or auto. Manual: a person approves the canary and the rollout
+                  (kubectl skt approve). Auto: the controller starts canaries and rolls out on "improved".
+                enum:
+                - manual
+                - auto
+                type: string
+              bounds:
+                additionalProperties:
+                  description: Bound narrows the built-in safe range of one numeric
+                    key. It can never widen the agent's hard limits.
+                  properties:
+                    max:
+                      format: int64
+                      type: integer
+                    min:
+                      format: int64
+                      type: integer
+                  type: object
+                description: bounds narrow the safe range of numeric keys (`backend:key`
+                  → min/max).
+                type: object
+              canary:
+                description: CanarySpec says how large a canary is and how long it
+                  is observed.
+                properties:
+                  minDuration:
+                    default: 1h
+                    description: minDuration before a verdict.
+                    type: string
+                  minRequests:
+                    default: 10000
+                    description: minRequests on the canary before a verdict (needs
+                      slo.requests.query).
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  nodes:
+                    default: 1
+                    description: nodes in the canary group.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  percent:
+                    description: percent of the pool instead of a node count; at most
+                      10 (SPEC §12.9).
+                    format: int32
+                    maximum: 10
+                    minimum: 1
+                    type: integer
+                type: object
+              detectors:
+                description: detectors to act on; empty = every v1 detector.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+              mode:
+                default: observe
+                description: 'mode: observe (default), canary or rollout.'
+                enum:
+                - observe
+                - canary
+                - rollout
+                type: string
+              nodeSelector:
+                description: nodeSelector picks the pool.
+                properties:
+                  matchExpressions:
+                    description: matchExpressions is a list of label selector requirements.
+                      The requirements are ANDed.
+                    items:
+                      description: |-
+                        A label selector requirement is a selector that contains values, a key, and an operator that
+                        relates the key and values.
+                      properties:
+                        key:
+                          description: key is the label key that the selector applies
+                            to.
+                          type: string
+                        operator:
+                          description: |-
+                            operator represents a key's relationship to a set of values.
+                            Valid operators are In, NotIn, Exists and DoesNotExist.
+                          type: string
+                        values:
+                          description: |-
+                            values is an array of string values. If the operator is In or NotIn,
+                            the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                            the values array must be empty. This array is replaced during a strategic
+                            merge patch.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      required:
+                      - key
+                      - operator
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  matchLabels:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                      map is equivalent to an element of matchExpressions, whose key field is "key", the
+                      operator is "In", and the values array contains only "value". The requirements are ANDed.
+                    type: object
+                type: object
+                x-kubernetes-map-type: atomic
+              podSelector:
+                description: podSelector picks the pods for pod-scope (network namespace)
+                  parameters.
+                properties:
+                  matchExpressions:
+                    description: matchExpressions is a list of label selector requirements.
+                      The requirements are ANDed.
+                    items:
+                      description: |-
+                        A label selector requirement is a selector that contains values, a key, and an operator that
+                        relates the key and values.
+                      properties:
+                        key:
+                          description: key is the label key that the selector applies
+                            to.
+                          type: string
+                        operator:
+                          description: |-
+                            operator represents a key's relationship to a set of values.
+                            Valid operators are In, NotIn, Exists and DoesNotExist.
+                          type: string
+                        values:
+                          description: |-
+                            values is an array of string values. If the operator is In or NotIn,
+                            the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                            the values array must be empty. This array is replaced during a strategic
+                            merge patch.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      required:
+                      - key
+                      - operator
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  matchLabels:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                      map is equivalent to an element of matchExpressions, whose key field is "key", the
+                      operator is "In", and the values array contains only "value". The requirements are ANDed.
+                    type: object
+                type: object
+                x-kubernetes-map-type: atomic
+              rollback:
+                description: RollbackSpec configures the guard rails (measurement.md
+                  §3).
+                properties:
+                  consecutiveWindows:
+                    default: 3
+                    description: consecutiveWindows of a bad SLO before rollback.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  window:
+                    default: 30s
+                    description: window between guard-rail checks.
+                    type: string
+                type: object
+              slo:
+                description: slo is required for canary and rollout.
+                properties:
+                  errors:
+                    description: ErrorSLO is an error-ratio query (0..1) that returns
+                      one series per node.
+                    properties:
+                      maxIncreasePP:
+                        default: "0.5"
+                        description: 'maxIncreasePP: percentage points of error ratio
+                          the canary may add over control, as a decimal string.'
+                        pattern: ^[0-9]+(\.[0-9]+)?$
+                        type: string
+                      query:
+                        minLength: 1
+                        type: string
+                    required:
+                    - query
+                    type: object
+                  latency:
+                    description: LatencySLO is a latency query that returns one series
+                      per node, label `node`.
+                    properties:
+                      maxRegressionPercent:
+                        default: 10
+                        description: maxRegressionPercent of canary over control that
+                          counts as a bad window.
+                        format: int32
+                        maximum: 100
+                        minimum: 1
+                        type: integer
+                      query:
+                        description: query, PromQL, one sample per node (label node),
+                          in seconds.
+                        minLength: 1
+                        type: string
+                    required:
+                    - query
+                    type: object
+                  prometheus:
+                    description: PrometheusSpec is where SLO metrics are read.
+                    properties:
+                      url:
+                        description: url of the Prometheus HTTP API, e.g. http://prometheus.monitoring:9090.
+                        pattern: ^https?://
+                        type: string
+                    required:
+                    - url
+                    type: object
+                  requests:
+                    description: RequestsSLO counts requests per second per node,
+                      for canary.minRequests.
+                    properties:
+                      query:
+                        minLength: 1
+                        type: string
+                    required:
+                    - query
+                    type: object
+                required:
+                - latency
+                - prometheus
+                type: object
+            required:
+            - nodeSelector
+            type: object
+            x-kubernetes-validations:
+            - message: 'canary and rollout need slo: a change is judged by the SLO'
+              rule: self.mode == 'observe' || has(self.slo)
+          status:
+            description: status defines the observed state of TuningPolicy
+            properties:
+              activeExperiment:
+                description: activeExperiment is the one experiment running in this
+                  pool (SPEC §12.9).
+                type: string
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              lastVerdict:
+                type: string
+              nodes:
+                description: nodes in the pool.
+                format: int32
+                type: integer
+              nodesWithoutAgent:
+                description: nodes whose agent has not reported (no NodeTuningState
+                  status yet).
+                format: int32
+                type: integer
+              observedGeneration:
+                format: int64
+                type: integer
+              symptoms:
+                items:
+                  description: PoolSymptom counts the nodes of the pool where a detector
+                    is active.
+                  properties:
+                    detector:
+                      type: string
+                    nodes:
+                      format: int32
+                      type: integer
+                  required:
+                  - detector
+                  - nodes
+                  type: object
+                type: array
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
