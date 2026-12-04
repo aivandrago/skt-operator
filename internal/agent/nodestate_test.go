@@ -146,7 +146,7 @@ func TestNodeStateLifecycle(t *testing.T) {
 	// 2. a value in spec is applied and reported
 	nts.Spec.Parameters = []sktv1alpha1.ParameterSetting{
 		{Backend: BackendSysctl, Key: KeyNetdevBacklog, Value: "2000", Scope: "node", Experiment: "e1"},
-		{Backend: BackendSysctl, Key: "vm.swappiness", Value: "10", Scope: "node"},
+		{Backend: BackendSysctl, Key: keySwappiness, Value: "10", Scope: "node"},
 	}
 	if err := c.Update(ctx, nts); err != nil {
 		t.Fatal(err)

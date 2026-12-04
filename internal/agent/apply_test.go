@@ -18,6 +18,7 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,14 +132,20 @@ func TestApplyAndRestore(t *testing.T) {
 	}
 }
 
+// keys outside the catalogue (swappiness) and tier C (overcommit), for refusal tests.
+const (
+	keySwappiness = "vm.swappiness"
+	keyOvercommit = "vm.overcommit_memory"
+)
+
 func TestRejections(t *testing.T) {
 	k := newKernel()
 	a := newApplier(t, k)
 	a.Owners = Owners{CNI: CNIFlannel}
 	cases := map[string]Desired{
-		"tier C":             {Backend: BackendSysctl, Key: "vm.overcommit_memory", Value: "1", Target: TargetNode},
+		"tier C":             {Backend: BackendSysctl, Key: keyOvercommit, Value: "1", Target: TargetNode},
 		"tier C rp_filter":   {Backend: BackendSysctl, Key: "net.ipv4.conf.eth0.rp_filter", Value: "0", Target: TargetNode},
-		"not in catalogue":   {Backend: BackendSysctl, Key: "vm.swappiness", Value: "10", Target: TargetNode},
+		"not in catalogue":   {Backend: BackendSysctl, Key: keySwappiness, Value: "10", Target: TargetNode},
 		"above hard limit":   {Backend: BackendSysctl, Key: KeyNetdevBacklog, Value: "100000", Target: TargetNode},
 		"conntrack > 2% RAM": {Backend: BackendSysctl, Key: "net.netfilter.nf_conntrack_max", Value: "9000000", Target: TargetNode},
 		"bad format":         {Backend: BackendSysctl, Key: keyRmem, Value: "4096 1", Target: TargetNode},
@@ -200,6 +207,27 @@ func TestForeignWriteIsAConflict(t *testing.T) {
 	a.Reconcile(nil, live(), "b")
 	if k.vals["node/"+KeyNetdevBacklog] != "5000" || len(a.Store.Entries) != 0 {
 		t.Fatal("foreign value must stay")
+	}
+	want := map[ConflictKey]uint64{{Backend: BackendSysctl, Key: KeyNetdevBacklog, Owner: OwnerForeign}: 1}
+	if got := a.Conflicts(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("conflicts %v, want %v", got, want)
+	}
+}
+
+func TestOwnerConflictsCountedOnce(t *testing.T) {
+	a := newApplier(t, newKernel())
+	a.Owners = Owners{CNI: CNIFlannel}
+	d := []Desired{
+		{Backend: BackendSysctl, Key: keyOvercommit, Value: "1", Target: TargetNode},
+		{Backend: BackendSysctl, Key: "net.ipv4.conf.cni0.forwarding", Value: "0", Target: TargetNode},
+		{Backend: BackendSysctl, Key: keySwappiness, Value: "10", Target: TargetNode}, // refused, no owner
+	}
+	a.Reconcile(d, live(), "b")
+	a.Reconcile(d, live(), "b")
+	got := a.Conflicts()
+	if len(got) != 2 || got[ConflictKey{BackendSysctl, keyOvercommit, "kubelet"}] != 1 ||
+		got[ConflictKey{BackendSysctl, "net.ipv4.conf.cni0.forwarding", "cni/" + CNIFlannel}] != 1 {
+		t.Errorf("conflicts %v", got)
 	}
 }
 

@@ -67,6 +67,8 @@ type Agent struct {
 	Pods     PodResolver
 	Log      logr.Logger
 	BPF      BPFSource
+	// Conflicts reports the applier's conflict counts for /metrics; nil in observe-only mode.
+	Conflicts func() map[ConflictKey]uint64
 
 	mu          sync.Mutex
 	series      map[string]*Series

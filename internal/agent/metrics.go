@@ -50,6 +50,9 @@ var (
 	descErrors = prometheus.NewDesc("hs_skt_agent_errors_total",
 		"Errors reading kernel counters, per stage.",
 		[]string{lNode, "stage"}, nil)
+	descConflicts = prometheus.NewDesc("hs_skt_conflicts_total",
+		"Values SKT stopped managing or refused because another owner holds them (SPEC §11).",
+		[]string{lNode, "backend", "key", "owner"}, nil)
 	descInfo = prometheus.NewDesc("hs_skt_agent_info",
 		"Agent build and node facts.",
 		[]string{lNode, "version", "kernel", "btf", "mode"}, nil)
@@ -60,7 +63,8 @@ type Collector struct{ Agent *Agent }
 
 // Describe implements prometheus.Collector.
 func (c Collector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{descRate, descActive, descActivations, descParam, descRec, descErrors, descInfo} {
+	for _, d := range []*prometheus.Desc{descRate, descActive, descActivations, descParam, descRec, descErrors, descInfo,
+		descConflicts} {
 		ch <- d
 	}
 }
@@ -96,6 +100,12 @@ func (c Collector) Collect(ch chan<- prometheus.Metric) {
 	}
 	for stage, k := range r.Errors {
 		ch <- prometheus.MustNewConstMetric(descErrors, prometheus.CounterValue, float64(k), n, stage)
+	}
+	if c.Agent.Conflicts != nil {
+		for k, v := range c.Agent.Conflicts() {
+			ch <- prometheus.MustNewConstMetric(descConflicts, prometheus.CounterValue, float64(v), n, k.Backend, k.Key,
+				k.Owner)
+		}
 	}
 }
 

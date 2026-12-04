@@ -20,11 +20,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -177,6 +179,33 @@ type Applier struct {
 	// ReadFn and WriteFn access a sysctl on a target; tests replace them.
 	ReadFn  func(t Target, key string) (string, error)
 	WriteFn func(t Target, key, value string) error
+
+	mu        sync.Mutex
+	conflicts map[ConflictKey]uint64
+	ownerSeen map[string]bool
+}
+
+// ConflictKey labels hs_skt_conflicts_total (SPEC §11, §14).
+type ConflictKey struct{ Backend, Key, Owner string }
+
+// OwnerForeign is the owner label of a value changed outside SKT by an unknown writer.
+const OwnerForeign = "unknown"
+
+func (a *Applier) conflict(k ConflictKey) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.conflicts == nil {
+		a.conflicts = map[ConflictKey]uint64{}
+	}
+	a.conflicts[k]++
+}
+
+// Conflicts returns how many conflicts were seen per backend, key and owner since the agent started:
+// a foreign write each time SKT stops managing a value, an owner (kubelet, CNI) once per key and target.
+func (a *Applier) Conflicts() map[ConflictKey]uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return maps.Clone(a.conflicts)
 }
 
 func (a *Applier) now() time.Time {
@@ -213,6 +242,28 @@ func (a *Applier) write(t Target, key, value string) error {
 
 // NormalizeValue collapses whitespace: /proc/sys shows "4096\t16384\t4194304" for "4096 16384 4194304".
 func NormalizeValue(v string) string { return strings.Join(strings.Fields(v), " ") }
+
+// ownerConflict counts a key another owner holds, once per key, target and owner.
+func (a *Applier) ownerConflict(d Desired) {
+	owner := a.Owners.Owner(d.Key)
+	if owner == "" && IsKubeletKey(d.Key) {
+		owner = "kubelet"
+	}
+	if owner == "" {
+		return
+	}
+	id := d.Key + "|" + d.Target.ID() + "|" + owner
+	a.mu.Lock()
+	seen := a.ownerSeen[id]
+	if a.ownerSeen == nil {
+		a.ownerSeen = map[string]bool{}
+	}
+	a.ownerSeen[id] = true
+	a.mu.Unlock()
+	if !seen {
+		a.conflict(ConflictKey{Backend: d.Backend, Key: d.Key, Owner: owner})
+	}
+}
 
 // Validate checks a desired value before anything is written: tier C, catalogue, scope, bounds, owners.
 func (a *Applier) Validate(d Desired) error {
@@ -262,6 +313,7 @@ func (a *Applier) Reconcile(desired []Desired, live map[string]Target, bootID st
 		want[id] = true
 		if err := a.Validate(d); err != nil {
 			res.Rejected = append(res.Rejected, Rejection{Key: d.Key, Target: d.Target.Name, Reason: err.Error()})
+			a.ownerConflict(d)
 			want[id] = false // a rejected value is restored if it was held before
 			continue
 		}
@@ -306,6 +358,7 @@ func (a *Applier) hold(res *Result, id string, d Desired, now time.Time, reboote
 		e.Conflict, e.ConflictDetail, e.ConflictSince = "foreign-write",
 			fmt.Sprintf("value changed to %q outside SKT (held %q)", cur, e.Applied), now
 		a.Store.Entries[id] = e
+		a.conflict(ConflictKey{Backend: d.Backend, Key: d.Key, Owner: OwnerForeign})
 		res.Events = append(res.Events, Event{Warning: true, Reason: "Conflict",
 			Message: fmt.Sprintf("%s on %s: %s; SKT stops managing it and keeps that value", d.Key, d.Target.Name,
 				e.ConflictDetail)})

@@ -22,6 +22,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -221,6 +222,7 @@ var _ = Describe("TuningExperiment Controller", func() {
 	It("rolls back a forced regression within 60 s of the trigger", func() {
 		tb := newTestbed("bad", 1.5) // the change makes the canary 50% slower
 		name := tb.startCanary()
+		sloRollbacks := testutil.ToFloat64(rollbacksTotal.WithLabelValues(RollbackSLO))
 
 		var e *sktv1alpha1.TuningExperiment
 		windows := 0
@@ -237,6 +239,7 @@ var _ = Describe("TuningExperiment Controller", func() {
 		Expect(windows).To(Equal(3), "consecutiveWindows: 3")
 		Expect(e.Status.Verdict).To(Equal(sktv1alpha1.VerdictRegressed))
 		Expect(e.Status.Rollback.Reason).To(ContainSubstring("p99"))
+		Expect(testutil.ToFloat64(rollbacksTotal.WithLabelValues(RollbackSLO))).To(Equal(sloRollbacks + 1))
 		Expect(tb.state(tb.nodes[0]).Spec.Parameters).To(BeEmpty(), "values taken out of the spec at once")
 
 		Expect(tb.exp(name).Status.Rollback.RestoredAt).To(BeNil(), "agent has not restored yet")

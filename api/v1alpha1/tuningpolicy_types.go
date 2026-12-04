@@ -125,6 +125,34 @@ type RollbackSpec struct {
 	Window metav1.Duration `json:"window,omitzero"`
 }
 
+// Pod sysctl methods.
+const (
+	// PodSysctlsSetns: the agent enters the pod's network namespace and writes (mode B, works everywhere,
+	// not visible in the pod spec).
+	PodSysctlsSetns = "setns"
+	// PodSysctlsWebhook: additionally, the mutating webhook puts rolled-out values into
+	// securityContext.sysctls of new pods (mode A, visible in the pod spec, set before the app starts).
+	PodSysctlsWebhook = "webhook"
+)
+
+// PodSysctlsSpec chooses mode A or B for pod-scope values.
+type PodSysctlsSpec struct {
+	// method: setns (default) or webhook. The webhook only adds values of rolled-out experiments (the same
+	// on every node of the pool); a canary always uses setns, since a pod's node is unknown at admission.
+	// +kubebuilder:validation:Enum=setns;webhook
+	// +kubebuilder:default=setns
+	// +optional
+	Method string `json:"method,omitempty"`
+	// kubeletAllowedUnsafe lists the unsafe sysctls the pool's kubelets allow (--allowed-unsafe-sysctls).
+	// The webhook adds only safe sysctls and these: a pod with an unsafe sysctl its kubelet does not allow
+	// fails with SysctlForbidden.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=128
+	KubeletAllowedUnsafe []string `json:"kubeletAllowedUnsafe,omitempty"`
+}
+
 // TuningPolicySpec is one policy per node pool (SPEC §9.1). v1 covers the network stack and the sysctl backend.
 // +kubebuilder:validation:XValidation:rule="self.mode == 'observe' || has(self.slo)",message="canary and rollout need slo: a change is judged by the SLO"
 type TuningPolicySpec struct {
@@ -133,6 +161,9 @@ type TuningPolicySpec struct {
 	// podSelector picks the pods for pod-scope (network namespace) parameters.
 	// +optional
 	PodSelector *metav1.LabelSelector `json:"podSelector,omitempty"`
+	// podSysctls: how pod-scope values reach the pods (SPEC §5, Q1).
+	// +optional
+	PodSysctls PodSysctlsSpec `json:"podSysctls,omitzero"`
 	// mode: observe (default), canary or rollout.
 	// +kubebuilder:validation:Enum=observe;canary;rollout
 	// +kubebuilder:default=observe

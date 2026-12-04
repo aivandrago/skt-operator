@@ -57,8 +57,9 @@ status:
     cpu_per_1k_req: {control: 0.82, canary: 0.80, delta: -2.4%, ci95: [-5.1%, +0.3%]}
   verdict: improved
 ```
-Metrics exported: `hs_skt_symptom_rate{node,detector}`, `hs_skt_experiment_delta{experiment,metric,quantile}`,
-`hs_skt_experiment_verdict{experiment}`, `hs_skt_rollbacks_total{reason}`. A Grafana dashboard ships with them.
+The same data as Prometheus metrics (full list in [controller.md](controller.md#metrics-and-dashboards)):
+`hs_skt_experiment_delta{experiment,metric,quantile=estimate|low|high}`, `hs_skt_experiment_verdict`,
+`hs_skt_rollbacks_total{reason}`, and per node `hs_skt_symptom_rate`. Three Grafana dashboards ship with them.
 
 ## 5. Where SLO metrics come from (no app changes required)
 In order of preference:

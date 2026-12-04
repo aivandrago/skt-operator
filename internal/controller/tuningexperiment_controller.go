@@ -87,12 +87,12 @@ func (r *TuningExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	p := &sktv1alpha1.TuningPolicy{}
 	if err := r.Get(ctx, types.NamespacedName{Name: e.Spec.Policy}, p); err != nil {
 		if apierrors.IsNotFound(err) && !terminal(e.Status.Phase) {
-			return r.rollback(ctx, e, "policy deleted")
+			return r.rollback(ctx, e, RollbackPolicyDeleted, "policy deleted")
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if e.Spec.Abort && !terminal(e.Status.Phase) {
-		return r.rollback(ctx, e, "aborted by a person (spec.abort)")
+		return r.rollback(ctx, e, RollbackAbort, "aborted by a person (spec.abort)")
 	}
 	switch e.Status.Phase {
 	case "", sktv1alpha1.PhaseProposed:
@@ -211,13 +211,13 @@ func (r *TuningExperimentReconciler) canary(ctx context.Context, e *sktv1alpha1.
 		for _, n := range e.Status.CanaryNodes {
 			held, _, problem := heldBy(byName[n].State, e)
 			if problem != "" {
-				return r.rollback(ctx, e, n+": "+problem)
+				return r.rollback(ctx, e, RollbackAgent, n+": "+problem)
 			}
 			all = all && held
 		}
 		if !all {
 			if now.Sub(e.Status.WindowStart.Time) > ApplyTimeout {
-				return r.rollback(ctx, e, "the canary agents did not apply the values within "+ApplyTimeout.String())
+				return r.rollback(ctx, e, RollbackApplyTimeout, "the canary agents did not apply the values within "+ApplyTimeout.String())
 			}
 			return ctrl.Result{RequeueAfter: restorePoll}, nil
 		}
@@ -291,11 +291,11 @@ func (r *TuningExperimentReconciler) guard(ctx context.Context, e *sktv1alpha1.T
 			continue // left the pool; its NodeTuningState is cleaned up at the end
 		}
 		if !m.ready() {
-			res, err := r.rollback(ctx, e, n+" is NotReady")
+			res, err := r.rollback(ctx, e, RollbackNodeNotReady, n+" is NotReady")
 			return res, true, err
 		}
 		if _, _, problem := heldBy(m.State, e); problem != "" {
-			res, err := r.rollback(ctx, e, n+": "+problem)
+			res, err := r.rollback(ctx, e, RollbackAgent, n+": "+problem)
 			return res, true, err
 		}
 		for _, d := range v1Detectors {
@@ -303,7 +303,7 @@ func (r *TuningExperimentReconciler) guard(ctx context.Context, e *sktv1alpha1.T
 				continue
 			}
 			if !anySymptom(byName, control, d) {
-				res, err := r.rollback(ctx, e, fmt.Sprintf("new kernel drops on %s: %s active there, not on control", n, d))
+				res, err := r.rollback(ctx, e, RollbackNewSymptom, fmt.Sprintf("new kernel drops on %s: %s active there, not on control", n, d))
 				return res, true, err
 			}
 		}
@@ -326,7 +326,7 @@ func (r *TuningExperimentReconciler) guard(ctx context.Context, e *sktv1alpha1.T
 		limit = 3
 	}
 	if e.Status.BadWindows >= limit {
-		res, err := r.rollback(ctx, e, fmt.Sprintf("%s for %d windows in a row", why, e.Status.BadWindows))
+		res, err := r.rollback(ctx, e, RollbackSLO, fmt.Sprintf("%s for %d windows in a row", why, e.Status.BadWindows))
 		return res, true, err
 	}
 	if err := r.updateStatus(ctx, e); err != nil {
@@ -475,7 +475,7 @@ func (r *TuningExperimentReconciler) evaluate(ctx context.Context, e *sktv1alpha
 
 	switch res.Verdict {
 	case verdict.Regressed:
-		return r.rollback(ctx, e, "verdict regressed: "+res.Reason)
+		return r.rollback(ctx, e, RollbackVerdict, "verdict regressed: "+res.Reason)
 	case verdict.Inconclusive:
 		if now.Sub(start) < time.Duration(maxExtend)*minDuration(p) {
 			e.Status.Verdict = ""
@@ -537,7 +537,7 @@ func (r *TuningExperimentReconciler) rollout(ctx context.Context, e *sktv1alpha1
 	for _, n := range changed {
 		held, _, problem := heldBy(byName[n].State, e)
 		if problem != "" {
-			return r.rollback(ctx, e, n+": "+problem)
+			return r.rollback(ctx, e, RollbackAgent, n+": "+problem)
 		}
 		if !held {
 			return ctrl.Result{RequeueAfter: restorePoll}, nil // the last node is still applying
@@ -585,7 +585,7 @@ func (r *TuningExperimentReconciler) clear(ctx context.Context, e *sktv1alpha1.T
 // rollback takes the values out of every affected node at once; the agents restore the originals and the
 // experiment ends as RolledBack. confirmRestored then waits for the agents to report it.
 func (r *TuningExperimentReconciler) rollback(ctx context.Context, e *sktv1alpha1.TuningExperiment,
-	reason string) (ctrl.Result, error) {
+	class, reason string) (ctrl.Result, error) {
 	if err := r.clear(ctx, e, affected(e)); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -602,6 +602,7 @@ func (r *TuningExperimentReconciler) rollback(ctx context.Context, e *sktv1alpha
 		return ctrl.Result{}, err
 	}
 	r.event(e, true, "RolledBack", reason)
+	rollbacksTotal.WithLabelValues(class).Inc()
 	logf.FromContext(ctx).Info("Rolled back TuningExperiment", "name", e.Name, "reason", reason,
 		"nodes", affected(e))
 	return ctrl.Result{RequeueAfter: restorePoll}, nil

@@ -241,6 +241,31 @@ spec:
                     type: object
                 type: object
                 x-kubernetes-map-type: atomic
+              podSysctls:
+                description: 'podSysctls: how pod-scope values reach the pods (SPEC
+                  §5, Q1).'
+                properties:
+                  kubeletAllowedUnsafe:
+                    description: |-
+                      kubeletAllowedUnsafe lists the unsafe sysctls the pool's kubelets allow (--allowed-unsafe-sysctls).
+                      The webhook adds only safe sysctls and these: a pod with an unsafe sysctl its kubelet does not allow
+                      fails with SysctlForbidden.
+                    items:
+                      maxLength: 128
+                      type: string
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-type: set
+                  method:
+                    default: setns
+                    description: |-
+                      method: setns (default) or webhook. The webhook only adds values of rolled-out experiments (the same
+                      on every node of the pool); a canary always uses setns, since a pod's node is unknown at admission.
+                    enum:
+                    - setns
+                    - webhook
+                    type: string
+                type: object
               rollback:
                 description: RollbackSpec configures the guard rails (measurement.md
                   §3).

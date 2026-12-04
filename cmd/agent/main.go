@@ -165,6 +165,7 @@ func nodeState(cfg *rest.Config, a *agent.Agent, pods *agent.NodePods, proc, nod
 	cni := agent.DetectCNI(strings.Split(cniDirs, ",")...)
 	log.Info("Loaded snapshot store", "path", statePath, "entries", len(st.Entries), "cni", cni)
 	ap := &agent.Applier{Proc: proc, Store: st, Owners: agent.Owners{CNI: cni}, Mem: mem}
+	a.Conflicts = ap.Conflicts
 	return &agent.NodeState{Client: c, Recorder: rec, Node: node, Proc: proc, Agent: a, Applier: ap, Pods: pods,
 		Log: log}, nil
 }
