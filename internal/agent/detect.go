@@ -18,8 +18,20 @@ package agent
 
 import "time"
 
-// Counter names read by the M1 detectors.
+// Counter names read by the detectors.
 const (
+	CtrMemPressures   = "TcpExt.TCPMemoryPressures"
+	CtrAbortOnMemory  = "TcpExt.TCPAbortOnMemory"
+	CtrPruneCalled    = "TcpExt.PruneCalled"
+	CtrRcvPruned      = "TcpExt.RcvPruned"
+	CtrRetransSegs    = "Tcp.RetransSegs"
+	CtrOutSegs        = "Tcp.OutSegs"
+	CtrEaddrnotavail  = "connect_eaddrnotavail" // eBPF (M4b); absent in counters-only mode
+	GaugeTWDestRatio  = "tw_dest_ratio"         // TIME_WAIT sockets to the busiest destination / port range
+	GaugeRTTms        = "rtt_ms"                // eBPF tcp_probe (M4b): median smoothed RTT of retransmitting flows
+	GaugeWndLimited   = "wnd_limited_ratio"     // eBPF tcp_probe (M4b): share of samples limited by the window
+	retransMinOutSegs = 100                     // D6 judges the ratio only above this many segments/s
+
 	CtrListenOverflows = "TcpExt.ListenOverflows"
 	CtrListenDrops     = "TcpExt.ListenDrops"
 	CtrCtDrop          = "drop"
@@ -39,7 +51,8 @@ type Rule struct {
 	Above func(rates, gauges map[string]float64) bool
 }
 
-// Rules are the counters-only D1–D3 of SPEC §10 v1.
+// Rules are D1–D6 of SPEC §10 v1. A counter absent from a sample (an eBPF counter without BTF) is
+// skipped, so the counters-only part of a rule still works.
 var Rules = map[string]Rule{
 	DetListenQueue: {
 		Detector: DetListenQueue,
@@ -60,6 +73,31 @@ var Rules = map[string]Rule{
 		Counters: []string{CtrSoftnetDropped, CtrTimeSqueeze},
 		Above: func(r, _ map[string]float64) bool {
 			return r[CtrSoftnetDropped] >= 1 || r[CtrTimeSqueeze] >= 50
+		},
+	},
+	// D4: connect() runs out of local ports to one destination.
+	DetEphemeralPorts: {
+		Detector: DetEphemeralPorts,
+		Counters: []string{CtrEaddrnotavail},
+		Above: func(r, g map[string]float64) bool {
+			return r[CtrEaddrnotavail] > 0 || g[GaugeTWDestRatio] >= 0.5
+		},
+	},
+	// D5: TCP memory pressure (node tcp_mem) or receive queues pruned (socket rcvbuf).
+	DetSocketMemory: {
+		Detector: DetSocketMemory,
+		Counters: []string{CtrMemPressures, CtrAbortOnMemory, CtrPruneCalled, CtrRcvPruned},
+		Above: func(r, _ map[string]float64) bool {
+			return r[CtrMemPressures] > 0 || r[CtrAbortOnMemory] > 0 || r[CtrRcvPruned] > 0 || r[CtrPruneCalled] >= 1
+		},
+	},
+	// D6: a high retransmit ratio. Whether it is a long, window-limited path (where bbr/fq help) is
+	// decided from the eBPF gauges when the change is proposed, not here.
+	DetRetransmits: {
+		Detector: DetRetransmits,
+		Counters: []string{CtrRetransSegs, CtrOutSegs},
+		Above: func(r, _ map[string]float64) bool {
+			return r[CtrOutSegs] >= retransMinOutSegs && r[CtrRetransSegs] >= 0.01*r[CtrOutSegs]
 		},
 	},
 }
@@ -102,7 +140,10 @@ func (s *Series) Observe(at time.Time, counters map[string]uint64, gauges map[st
 	for _, c := range rule.Counters {
 		cur, ok1 := counters[c]
 		old, ok2 := s.prev[c]
-		if !ok1 || !ok2 || cur < old {
+		if !ok1 || !ok2 {
+			continue // not available on this kernel or in this mode
+		}
+		if cur < old {
 			s.prev, s.prevAt = counters, at
 			s.Rates = nil
 			return false

@@ -69,6 +69,13 @@ const (
 	KeyConntrackHash = "module/nf_conntrack/parameters/hashsize"
 	KeyNetdevBacklog = "net.core.netdev_max_backlog"
 	KeyNetdevBudget  = "net.core.netdev_budget"
+	KeyPortRange     = "net.ipv4.ip_local_port_range"
+	KeyTwReuse       = "net.ipv4.tcp_tw_reuse"
+	KeyTCPMem        = "net.ipv4.tcp_mem"
+	KeyTCPRmem       = "net.ipv4.tcp_rmem"
+	KeyCongestion    = "net.ipv4.tcp_congestion_control"
+	KeyDefaultQdisc  = "net.core.default_qdisc"
+	KeySlowStartIdle = "net.ipv4.tcp_slow_start_after_idle"
 )
 
 // Catalogue is the v1 network part of the parameter catalogue (SPEC §7 tier A, §10 D1–D7): what the
@@ -86,26 +93,26 @@ var Catalogue = []Param{
 		Check: intRange(100, 1200)},
 	{Backend: BackendSysctl, Key: "net.core.netdev_budget_usecs", Scope: ScopeNode, Detector: DetSoftnet,
 		Check: intRange(1000, 8000)},
-	{Backend: BackendSysctl, Key: "net.ipv4.ip_local_port_range", Scope: ScopeNetns, Detector: DetEphemeralPorts,
+	{Backend: BackendSysctl, Key: KeyPortRange, Scope: ScopeNetns, Detector: DetEphemeralPorts,
 		Check: portRange},
-	{Backend: BackendSysctl, Key: "net.ipv4.tcp_tw_reuse", Scope: ScopeNetns, Detector: DetEphemeralPorts,
+	{Backend: BackendSysctl, Key: KeyTwReuse, Scope: ScopeNetns, Detector: DetEphemeralPorts,
 		Check: intRange(0, 2)},
 	{Backend: BackendSysctl, Key: "net.core.rmem_max", Scope: ScopeNode, Detector: DetSocketMemory,
 		Check: intRange(212992, socketBufMax)},
 	{Backend: BackendSysctl, Key: "net.core.wmem_max", Scope: ScopeNode, Detector: DetSocketMemory,
 		Check: intRange(212992, socketBufMax)},
-	{Backend: BackendSysctl, Key: "net.ipv4.tcp_rmem", Scope: ScopeNetns, Detector: DetSocketMemory, Check: tcpBuf},
+	{Backend: BackendSysctl, Key: KeyTCPRmem, Scope: ScopeNetns, Detector: DetSocketMemory, Check: tcpBuf},
 	{Backend: BackendSysctl, Key: "net.ipv4.tcp_wmem", Scope: ScopeNetns, Detector: DetSocketMemory, Check: tcpBuf},
-	{Backend: BackendSysctl, Key: "net.ipv4.tcp_mem", Scope: ScopeNode, Detector: DetSocketMemory, Check: tcpMem},
-	{Backend: BackendSysctl, Key: "net.ipv4.tcp_slow_start_after_idle", Scope: ScopeNetns, Detector: DetRetransmits,
+	{Backend: BackendSysctl, Key: KeyTCPMem, Scope: ScopeNode, Detector: DetSocketMemory, Check: tcpMem},
+	{Backend: BackendSysctl, Key: KeySlowStartIdle, Scope: ScopeNetns, Detector: DetRetransmits,
 		Check: intRange(0, 1)},
-	{Backend: BackendSysctl, Key: "net.ipv4.tcp_congestion_control", Scope: ScopeNetns, Detector: DetRetransmits,
+	{Backend: BackendSysctl, Key: KeyCongestion, Scope: ScopeNetns, Detector: DetRetransmits,
 		Check: oneOf("bbr", "cubic", "reno")},
-	{Backend: BackendSysctl, Key: "net.core.default_qdisc", Scope: ScopeNode, Detector: DetRetransmits,
+	{Backend: BackendSysctl, Key: KeyDefaultQdisc, Scope: ScopeNode, Detector: DetRetransmits,
 		Check: oneOf("fq", "fq_codel", "pfifo_fast")},
 }
 
-// Detectors of M3 (SPEC §10 D4–D7); their parameters are already in the catalogue for the applier.
+// Detectors of M4 (SPEC §10 D4–D6).
 const (
 	DetEphemeralPorts = "ephemeral-ports"
 	DetSocketMemory   = "socket-memory"

@@ -289,9 +289,18 @@ func stale(nts *sktv1alpha1.NodeTuningState, rec sktv1alpha1.Recommendation) boo
 	return false
 }
 
+// bigger compares two proposed values by their last number: the value itself, the max of
+// "min default max" (tcp_rmem, tcp_mem) or the upper end of a port range; on a tie the first proposal stays. Words (bbr) are never bigger.
 func bigger(a, b string) bool {
-	x, err1 := strconv.ParseUint(a, 10, 64)
-	y, err2 := strconv.ParseUint(b, 10, 64)
+	last := func(s string) (uint64, error) {
+		f := strings.Fields(s)
+		if len(f) == 0 {
+			return 0, strconv.ErrSyntax
+		}
+		return strconv.ParseUint(f[len(f)-1], 10, 64)
+	}
+	x, err1 := last(a)
+	y, err2 := last(b)
 	return err1 == nil && err2 == nil && x > y
 }
 

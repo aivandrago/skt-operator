@@ -14,17 +14,19 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package agent is the SKT node agent of M1: counters-only detectors D1–D3, a capability probe and
-// recommendations in observe mode. It reads /proc and /sys and never writes a kernel parameter.
+// Package agent is the SKT node agent: detectors D1–D6, a capability probe, recommendations, and (apply.go)
+// the applier that holds the values a NodeTuningState asks for.
 package agent
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,6 +59,7 @@ type Agent struct {
 	mu          sync.Mutex
 	series      map[string]*Series
 	meta        map[string]seriesMeta
+	notes       map[string]string
 	activations map[string]int
 	errors      map[string]int
 	lastErr     string
@@ -73,6 +76,7 @@ func (a *Agent) init() {
 	if a.series == nil {
 		a.series = map[string]*Series{}
 		a.meta = map[string]seriesMeta{}
+		a.notes = map[string]string{}
 		a.activations = map[string]int{}
 		a.errors = map[string]int{}
 		a.started = time.Now()
@@ -143,9 +147,20 @@ func (a *Agent) Sample(at time.Time) {
 		if err != nil {
 			continue // the process exited between listing and reading
 		}
-		key := DetListenQueue + "/" + strconv.FormatUint(ns.Inode, 10)
-		seen[key] = true
-		a.feed(at, key, DetListenQueue, seriesMeta{ns: ns, host: ns.Host}, ctr, nil)
+		if snmp, err := readFileWith(fmt.Sprintf("%s/%d/net/snmp", a.Proc, ns.PID), ParseNetstat); err == nil {
+			maps.Copy(ctr, snmp)
+		}
+		m := seriesMeta{ns: ns, host: ns.Host}
+		ino := strconv.FormatUint(ns.Inode, 10)
+		for _, d := range netnsDetectors {
+			key := d + "/" + ino
+			seen[key] = true
+			var g map[string]float64
+			if d == DetEphemeralPorts {
+				g = a.timeWait(key, m)
+			}
+			a.feed(at, key, d, m, ctr, g)
+		}
 	}
 	hostMeta := seriesMeta{ns: host, host: true}
 
@@ -174,9 +189,49 @@ func (a *Agent) Sample(at time.Time) {
 		if !seen[k] {
 			delete(a.series, k)
 			delete(a.meta, k)
+			delete(a.notes, k)
 		}
 	}
 	a.report = a.build(at, len(nss))
+}
+
+// netnsDetectors read the per-namespace TCP counters (netstat + snmp); D2 and D3 are node-wide.
+var netnsDetectors = []string{DetListenQueue, DetEphemeralPorts, DetSocketMemory, DetRetransmits}
+
+// twMinForRange: below this many TIME_WAIT sockets to one destination the port range is not read (a
+// netns switch per namespace and sample would cost more than it tells).
+const twMinForRange = 256
+
+// timeWait returns the D4 gauge: TIME_WAIT sockets to the busiest destination over the size of the
+// namespace's ephemeral port range.
+func (a *Agent) timeWait(key string, m seriesMeta) map[string]float64 {
+	var tw TimeWait
+	for _, f := range []string{"tcp", "tcp6"} {
+		path := fmt.Sprintf("%s/%d/net/%s", a.Proc, m.ns.PID, f)
+		_, err := readFileWith(path, func(r io.Reader) (struct{}, error) { return struct{}{}, ParseTCPTable(r, &tw) })
+		if err != nil && !os.IsNotExist(err) {
+			a.fail("tcp-table", err)
+		}
+	}
+	dest, n := tw.Busiest()
+	delete(a.notes, key)
+	if n < twMinForRange {
+		return map[string]float64{GaugeTWDestRatio: 0}
+	}
+	p, _ := ParamFor(KeyPortRange)
+	v, err := a.currentString(p, m)
+	if err != nil {
+		a.fail("port-range", err)
+		return nil
+	}
+	lo, hi, err := ParsePortRange(v)
+	if err != nil || hi < lo {
+		a.fail("port-range", fmt.Errorf("%q: %v", v, err))
+		return nil
+	}
+	ratio := float64(n) / float64(hi-lo+1)
+	a.notes[key] = fmt.Sprintf("TIME_WAIT to %s: %d of %d local ports", dest, n, hi-lo+1)
+	return map[string]float64{GaugeTWDestRatio: ratio}
 }
 
 func (a *Agent) podName(uid string) string {
@@ -216,7 +271,10 @@ func (a *Agent) build(at time.Time, namespaces int) Report {
 		}
 		sym := Symptom{
 			Detector: s.Detector, Scope: ScopeNode, Netns: m.ns.Inode, Active: s.Active, LastAbove: s.LastAbove,
-			Rates: s.Rates, Gauges: s.Gauges,
+			Rates: s.Rates, Gauges: s.Gauges, Note: a.notes[k],
+		}
+		if s.Detector == DetRetransmits && s.Gauges[GaugeRTTms] == 0 {
+			sym.Note = "RTT and window limits need the eBPF probe; no change is proposed without them"
 		}
 		if !m.host {
 			sym.Scope, sym.Pod = ScopeNetns, a.podName(m.ns.PodUID)
@@ -254,18 +312,38 @@ func (a *Agent) probe() []Capability {
 	return out
 }
 
+// currentString reads a parameter where the series lives: a pod netns for netns parameters of a pod
+// series, the host otherwise. Whitespace is normalised ("4096\t87380\t6291456" → "4096 87380 6291456").
+func (a *Agent) currentString(p Param, m seriesMeta) (string, error) {
+	var v string
+	var err error
+	switch {
+	case p.Backend == BackendSysfs:
+		v, err = readString(a.Sys + "/" + p.Key)
+	case p.Scope == ScopeNetns && !m.host:
+		v, err = ReadSysctlIn(a.Proc, m.ns.PID, p.Key)
+	default:
+		v, err = readString(sysctlPath(a.Proc, p.Key))
+	}
+	return strings.Join(strings.Fields(v), " "), err
+}
+
 func (a *Agent) currentValue(p Param, m seriesMeta) (uint64, error) {
-	if p.Backend == BackendSysfs {
-		return readUint(a.Sys + "/" + p.Key)
+	v, err := a.currentString(p, m)
+	if err != nil {
+		return 0, err
 	}
-	if p.Scope == ScopeNetns && !m.host {
-		v, err := ReadSysctlIn(a.Proc, m.ns.PID, p.Key)
-		if err != nil {
-			return 0, err
-		}
-		return strconv.ParseUint(v, 10, 64)
+	return strconv.ParseUint(v, 10, 64)
+}
+
+// rec builds a recommendation; a node parameter is proposed for the node even from a pod's series.
+func rec(p Param, m seriesMeta, pod, reason, from, to string) Recommendation {
+	scope := p.Scope
+	if m.host || p.Scope == ScopeNode {
+		scope, pod = ScopeNode, ""
 	}
-	return readUint(sysctlPath(a.Proc, p.Key))
+	return Recommendation{Detector: p.Detector, Tier: "A", Backend: p.Backend, Key: p.Key, Scope: scope, Pod: pod,
+		From: from, To: to, Reason: reason}
 }
 
 func (a *Agent) step(p Param, m seriesMeta, pod, reason string, hi uint64) (Recommendation, bool) {
@@ -281,14 +359,26 @@ func (a *Agent) step(p Param, m seriesMeta, pod, reason string, hi uint64) (Reco
 	if !ok {
 		return Recommendation{}, false
 	}
-	scope := p.Scope
-	if m.host {
-		scope, pod = ScopeNode, ""
+	return rec(p, m, pod, reason, strconv.FormatUint(cur, 10), strconv.FormatUint(to, 10)), true
+}
+
+// change proposes a non-numeric or multi-value parameter: next computes the new value from the current
+// one, or returns false when there is nothing to change.
+func (a *Agent) change(key string, m seriesMeta, pod, reason string, next func(cur string) (string, bool)) (
+	Recommendation, bool) {
+	p, _ := ParamFor(key)
+	cur, err := a.currentString(p, m)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			a.fail("recommend", fmt.Errorf("%s: %w", key, err))
+		}
+		return Recommendation{}, false
 	}
-	return Recommendation{
-		Detector: p.Detector, Tier: "A", Backend: p.Backend, Key: p.Key, Scope: scope, Pod: pod,
-		From: strconv.FormatUint(cur, 10), To: strconv.FormatUint(to, 10), Reason: reason,
-	}, true
+	to, ok := next(cur)
+	if !ok || to == cur {
+		return Recommendation{}, false
+	}
+	return rec(p, m, pod, reason, cur, to), true
 }
 
 func (a *Agent) recommend(s *Series, m seriesMeta, pod string) []Recommendation {
@@ -327,6 +417,8 @@ func (a *Agent) recommend(s *Series, m seriesMeta, pod string) []Recommendation 
 		if r[CtrTimeSqueeze] >= 50 {
 			add(KeyNetdevBudget, fmt.Sprintf("NAPI budget ran out %.0f/s", r[CtrTimeSqueeze]), 0)
 		}
+	default:
+		out = a.recommendM4(s, m, pod)
 	}
 	return out
 }

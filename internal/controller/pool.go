@@ -45,8 +45,8 @@ const (
 	scopeNetns    = "netns"
 )
 
-// v1Detectors are the detectors the agent has (D1–D3); a policy without `detectors` acts on all of them.
-var v1Detectors = []string{"listen-queue", "conntrack", "softnet"}
+// v1Detectors are the detectors the agent has (D1–D6); a policy without `detectors` acts on all of them.
+var v1Detectors = []string{"listen-queue", "conntrack", "softnet", "ephemeral-ports", "socket-memory", "retransmits"}
 
 // member is one node of a pool with its NodeTuningState (nil if the agent has not created it yet).
 type member struct {

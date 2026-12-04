@@ -60,6 +60,7 @@ type Symptom struct {
 	LastAbove time.Time          `json:"lastAbove"`
 	Rates     map[string]float64 `json:"rates,omitempty"`
 	Gauges    map[string]float64 `json:"gauges,omitempty"`
+	Note      string             `json:"note,omitempty"` // what a person should know, e.g. the busiest destination
 }
 
 // Recommendation is a tier A change the agent would propose. In observe mode nothing is applied.
