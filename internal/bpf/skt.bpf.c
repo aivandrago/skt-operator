@@ -1,3 +1,5 @@
+//go:build ignore
+
 // SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 // eBPF probes of the SKT agent (SPEC §10 D4, D6). Built with hack/bpf-build.sh; the object is committed.
 //
