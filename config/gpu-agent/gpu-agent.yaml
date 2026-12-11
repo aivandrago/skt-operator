@@ -1,0 +1,137 @@
+# SKT GPU agent, G1: observe mode only (docs/gpu-agent.md). It reads NVML, optionally the node's DCGM
+# exporter, the kernel log (XIDs) and the kubelet PodResources API, runs the GPU detectors and serves
+# /metrics, /report and /healthz on :9811. It writes nothing: not to a GPU, not to the API server.
+#
+# Runs in the skt-system namespace of config/agent (apply that first, or create the namespace).
+# Needs GPU Feature Discovery (label nvidia.com/gpu.present=true) and the NVIDIA container runtime
+# registered as RuntimeClass "nvidia" (both come with the NVIDIA GPU Operator).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: skt-gpu-agent
+  namespace: skt-system
+# G1 makes no API calls: no Role, and no token mounted.
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: skt-gpu-agent
+  namespace: skt-system
+  labels:
+    app.kubernetes.io/name: skt-gpu-agent
+    app.kubernetes.io/part-of: skt-operator
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: skt-gpu-agent
+  ports:
+    - name: http
+      port: 9811
+      targetPort: 9811
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: skt-gpu-agent
+  namespace: skt-system
+  labels:
+    app.kubernetes.io/name: skt-gpu-agent
+    app.kubernetes.io/part-of: skt-operator
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: skt-gpu-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 10%
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: skt-gpu-agent
+        app.kubernetes.io/part-of: skt-operator
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9811"
+    spec:
+      serviceAccountName: skt-gpu-agent
+      automountServiceAccountToken: false
+      # Driver access the way the DCGM exporter gets it: the NVIDIA runtime injects libnvidia-ml.so.1 and
+      # the device nodes. The agent does not request nvidia.com/gpu, so it takes no GPU from the scheduler.
+      runtimeClassName: nvidia
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      priorityClassName: system-node-critical
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: gpu-agent
+          image: hypersurgery.dev/skt-gpu-agent:dev
+          imagePullPolicy: IfNotPresent
+          command: ["/skt-gpu-agent"]
+          # With a DCGM exporter reachable on the node (hostPort or hostNetwork), add
+          #   --dcgm-url=http://$(HOST_IP):9400/metrics
+          # for SM activity (GD1 without it uses the coarser NVML utilization).
+          args: ["--listen=:9811", "--interval=10s"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: all
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: utility
+          ports:
+            - name: http
+              containerPort: 9811
+          readinessProbe:
+            httpGet: {path: /healthz, port: 9811}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 9811}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            # root for the NVIDIA device nodes (and, from G2, NVML set calls); not privileged.
+            runAsUser: 0
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            # CAP_SYSLOG only: reading the kernel log for XIDs when kernel.dmesg_restrict=1. A container
+            # that is not privileged usually cannot open /dev/kmsg (the device cgroup denies it); the
+            # agent then reads the same ring buffer with syslog(2), which needs CAP_SYSLOG and which the
+            # RuntimeDefault seccomp profile allows when the capability is present.
+            capabilities:
+              drop: [ALL]
+              add: [SYSLOG]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: pod-resources
+              mountPath: /var/lib/kubelet/pod-resources
+              readOnly: true
+            - name: kmsg
+              mountPath: /dev/kmsg
+              readOnly: true
+      volumes:
+        # kubelet PodResources API: which pod holds which GPU (GD1)
+        - name: pod-resources
+          hostPath:
+            path: /var/lib/kubelet/pod-resources
+            type: Directory
+        # kernel log, for NVRM Xid lines (GD8); used where the runtime allows the device
+        - name: kmsg
+          hostPath:
+            path: /dev/kmsg
+            type: CharDevice

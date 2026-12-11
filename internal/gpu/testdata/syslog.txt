@@ -1,0 +1,4 @@
+<6>[    5.123456] NVRM: loading NVIDIA UNIX x86_64 Kernel Module  550.127.05
+<4>[ 7200.000000] NVRM: Xid (PCI:0000:07:00): 79, pid=2211, name=python3, GPU has fallen off the bus.
+<4>[ 7300.000000] NVRM: Xid (PCI:0000:17:00): 13, pid=4242, name=trainer, Graphics SM Warp Exception
+<6>[ 7800.000000] eth0: link up

@@ -55,7 +55,7 @@ jobs:
           except ImportError:
               print("PyYAML missing: skipped"); sys.exit(0)
           bad = 0
-          for f in sorted(glob.glob("bench/*/*.yaml") + glob.glob("config/agent/*.yaml")):
+          for f in sorted(glob.glob("bench/*/*.yaml") + glob.glob("config/agent/*.yaml") + glob.glob("config/gpu-agent/*.yaml")):
               try:
                   docs = [d for d in yaml.safe_load_all(open(f)) if d]
                   assert all("apiVersion" in d and "kind" in d for d in docs), "kind/apiVersion missing"

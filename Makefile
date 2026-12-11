@@ -113,13 +113,21 @@ build: manifests generate fmt vet ## Build manager binary.
 	go build -o bin/manager cmd/main.go
 
 .PHONY: build-agent
-build-agent: fmt vet ## Build the node agent (skt-agent) and the kubectl plugin (kubectl-skt).
+build-agent: fmt vet ## Build the node agents (skt-agent, skt-gpu-agent) and the kubectl plugin (kubectl-skt).
 	CGO_ENABLED=0 go build -trimpath -o bin/skt-agent ./cmd/agent
+	CGO_ENABLED=0 go build -trimpath -o bin/skt-gpu-agent ./cmd/gpu-agent
 	CGO_ENABLED=0 go build -trimpath -o bin/kubectl-skt ./cmd/kubectl-skt
 
 .PHONY: agent-image
 agent-image: ## Build the agent image as an OCI tarball with crane (no container daemon): bin/skt-agent-image.tar.
 	bash hack/agent-image.sh
+
+# The GPU agent loads libnvidia-ml.so.1 with dlopen (purego, no cgo), so it needs glibc in the image.
+GPU_AGENT_BASE ?= gcr.io/distroless/base-debian12:latest
+.PHONY: gpu-agent-image
+gpu-agent-image: ## Build the GPU agent image (glibc base) as an OCI tarball with crane: bin/skt-gpu-agent-image.tar.
+	BIN=skt-gpu-agent PKG=./cmd/gpu-agent BASE=$(GPU_AGENT_BASE) bash hack/agent-image.sh \
+		bin/skt-gpu-agent-image.tar hypersurgery.dev/skt-gpu-agent:dev
 
 .PHONY: bpf
 bpf: ## Rebuild internal/bpf/skt_bpfel.o from skt.bpf.c (clang, or as root in a throwaway rootfs).

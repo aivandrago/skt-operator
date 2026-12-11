@@ -42,6 +42,12 @@ proposes a `TuningExperiment` from the agents' recommendations, writes the chang
 scipy analysis on 13 fixtures). `kubectl skt experiments | approve | abort`. See
 [docs/controller.md](docs/controller.md). M0 (repository, CI, lab, bench S0–S4) is done.
 
+**G1 (GPU agent, observe mode).** `skt-gpu-agent` (DaemonSet on GPU nodes) reads NVML without cgo, the DCGM
+exporter when present, XIDs from the kernel log and the kubelet PodResources API; it finds idle GPU
+allocations, power and thermal throttling, slow PCIe links, health faults and full framebuffers (GD1–GD3,
+GD6, GD8, GD9), shows a capability map per GPU and writes nothing; `/metrics` with `hs_skt_gpu_*`,
+`kubectl skt gpu`. Tested against fakes only so far. See [docs/gpu-agent.md](docs/gpu-agent.md).
+
 - Specification: [docs/SPEC.md](docs/SPEC.md) · measurement: [docs/measurement.md](docs/measurement.md)
 - Lab cluster: [docs/lab.md](docs/lab.md) · scenarios: [bench/README.md](bench/README.md)
 - GPU nodes (module, in design): [docs/gpu.md](docs/gpu.md)

@@ -1,0 +1,9 @@
+6,1201,5123456,-;NVRM: loading NVIDIA UNIX x86_64 Kernel Module  550.127.05
+4,1202,7200000000,-;NVRM: Xid (PCI:0000:07:00): 79, pid=2211, name=python3, GPU has fallen off the bus.
+4,1203,7200100000,-;NVRM: GPU 0000:07:00.0: GPU has fallen off the bus.
+4,1204,7300000000,-;NVRM: Xid (PCI:0000:17:00): 13, pid=4242, name=trainer, Graphics SM Warp Exception on (GPC 0, TPC 1, SM 0): Out Of Range Address
+4,1205,7400000000,c;NVRM: Xid (PCI:0000:17:00): 31, pid=4242, name=trainer, Ch 00000008, intr 00000000. MMU Fault: ENGINE GRAPHICS GPCCLIENT_T1_0 faulted @ 0x7f2a_00000000.
+4,1206,7500000000,-;NVRM: Xid (PCI:0000:27:00): 48, An uncorrectable double bit error (DBE) has been detected on GPU in the framebuffer at partition 6, subpartition 0.
+4,1207,7600000000,-;NVRM: Xid (PCI:0000:37:00): 119, pid=1, name=systemd, Timeout after 6s of waiting for RPC response from GPU0 GSP! Expected function 76 (GSP_RM_CONTROL).
+4,1208,7700000000,-;NVRM: Xid (PCI:0000:47:00): 999, something new
+6,1209,7800000000,-;eth0: link up

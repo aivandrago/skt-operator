@@ -14,8 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// kubectl-skt is the kubectl plugin of SKT Operator. `kubectl skt report` reads every agent's report
-// through the API server (pods/proxy), so it needs no extra network access to the nodes; `experiments`,
+// kubectl-skt is the kubectl plugin of SKT Operator. `kubectl skt report` and `kubectl skt gpu` read every
+// agent's report through the API server (pods/proxy), so they need no extra network access to the nodes; `experiments`,
 // `approve` and `abort` work on TuningExperiments.
 package main
 
@@ -37,10 +37,12 @@ import (
 
 	"hypersurgery.dev/skt-operator/internal/agent"
 	"hypersurgery.dev/skt-operator/internal/cli"
+	"hypersurgery.dev/skt-operator/internal/gpu"
 )
 
 const usage = `Usage:
   kubectl skt report [flags]              kernel symptoms and tier A recommendations from every agent
+  kubectl skt gpu [flags]                 GPU inventory and findings from every skt-gpu-agent (same flags)
   kubectl skt experiments [name]          TuningExperiments, or one in full
   kubectl skt approve [--rollout] <name>  start the canary, or (--rollout) the rollout after "improved"
   kubectl skt abort <name>                restore every node and end the experiment
@@ -54,7 +56,7 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
-	case "report":
+	case "report", "gpu":
 	case "experiments", "experiment", "tx":
 		experiments(restConfig(""), os.Args[2:])
 		return
@@ -65,7 +67,7 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
-	fs := flag.NewFlagSet("report", flag.ExitOnError)
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	ns := fs.String("namespace", "skt-system", "namespace of the agent DaemonSet")
 	node := fs.String("node", "", "only this node")
 	out := fs.String("o", "text", "output: text or json")
@@ -80,6 +82,10 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if os.Args[1] == "gpu" {
+		gpuReport(ctx, cs, *ns, *node, *out)
+		return
+	}
 
 	results, err := collect(ctx, cs, *ns, *node)
 	if err != nil {
@@ -105,39 +111,88 @@ func main() {
 }
 
 func collect(ctx context.Context, cs kubernetes.Interface, ns, node string) ([]cli.NodeResult, error) {
-	pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=skt-agent"})
+	fetched, err := fetchReports[agent.Report](ctx, cs, ns, node, "skt-agent", "9810")
+	if err != nil {
+		return nil, err
+	}
+	results := make([]cli.NodeResult, 0, len(fetched))
+	for _, f := range fetched {
+		results = append(results, cli.NodeResult{Node: f.node, Report: f.report, Err: f.err})
+	}
+	return results, nil
+}
+
+// fetched is one agent pod's /report.
+type fetched[T any] struct {
+	node   string
+	report *T
+	err    error
+}
+
+// fetchReports reads /report of every pod of an agent DaemonSet (label app.kubernetes.io/name=<name>)
+// through the API server (pods/proxy), sorted by node.
+func fetchReports[T any](ctx context.Context, cs kubernetes.Interface, ns, node, name, port string) ([]fetched[T],
+	error) {
+	pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + name})
 	if err != nil {
 		return nil, err
 	}
 	if len(pods.Items) == 0 {
-		return nil, fmt.Errorf("no skt-agent pods in namespace %s", ns)
+		return nil, fmt.Errorf("no %s pods in namespace %s", name, ns)
 	}
-	var results []cli.NodeResult
+	var results []fetched[T]
 	for _, p := range pods.Items {
 		if node != "" && p.Spec.NodeName != node {
 			continue
 		}
-		res := cli.NodeResult{Node: p.Spec.NodeName}
+		res := fetched[T]{node: p.Spec.NodeName}
 		if p.Status.Phase != corev1.PodRunning {
-			res.Err = fmt.Errorf("agent pod %s is %s", p.Name, p.Status.Phase)
+			res.err = fmt.Errorf("agent pod %s is %s", p.Name, p.Status.Phase)
 			results = append(results, res)
 			continue
 		}
-		raw, err := cs.CoreV1().Pods(ns).ProxyGet("http", p.Name, "9810", "/report", nil).DoRaw(ctx)
+		raw, err := cs.CoreV1().Pods(ns).ProxyGet("http", p.Name, port, "/report", nil).DoRaw(ctx)
 		if err != nil {
-			res.Err = err
+			res.err = err
 		} else {
-			var rep agent.Report
+			var rep T
 			if err := json.Unmarshal(raw, &rep); err != nil {
-				res.Err = err
+				res.err = err
 			} else {
-				res.Report = &rep
+				res.report = &rep
 			}
 		}
 		results = append(results, res)
 	}
-	slices.SortFunc(results, func(a, b cli.NodeResult) int { return strings.Compare(a.Node, b.Node) })
+	slices.SortFunc(results, func(a, b fetched[T]) int { return strings.Compare(a.node, b.node) })
 	return results, nil
+}
+
+// gpuReport is `kubectl skt gpu`: the reports of the skt-gpu-agent pods.
+func gpuReport(ctx context.Context, cs kubernetes.Interface, ns, node, out string) {
+	fetched, err := fetchReports[gpu.Report](ctx, cs, ns, node, "skt-gpu-agent", "9811")
+	if err != nil {
+		fail(err)
+	}
+	results := make([]cli.GPUNodeResult, 0, len(fetched))
+	reports := make([]*gpu.Report, 0, len(fetched))
+	for _, f := range fetched {
+		results = append(results, cli.GPUNodeResult{Node: f.node, Report: f.report, Err: f.err})
+		if f.report != nil {
+			reports = append(reports, f.report)
+		}
+	}
+	if out == "json" {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(reports); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if err := cli.RenderGPU(os.Stdout, results, time.Now()); err != nil {
+		fail(err)
+	}
 }
 
 const verbAbort = "abort"
