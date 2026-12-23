@@ -1,5 +1,10 @@
 # skt-operator — SKT Operator (System Kernel Tuning)
 
+[![CI](https://github.com/aivandrago/skt-operator/actions/workflows/ci.yml/badge.svg)](https://github.com/aivandrago/skt-operator/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/aivandrago/skt-operator/actions/workflows/codeql.yml/badge.svg)](https://github.com/aivandrago/skt-operator/actions/workflows/codeql.yml)
+[![gitleaks](https://github.com/aivandrago/skt-operator/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/aivandrago/skt-operator/actions/workflows/gitleaks.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/aivandrago/skt-operator/badge)](https://scorecard.dev/viewer/?uri=github.com/aivandrago/skt-operator)
+
 Kubernetes operator that finds the kernel limits nodes hit (network stack first) and fixes them safely
 by tuning kernel parameters: sysctl first (network stack), then memory, files, THP and NUMA,
 then NIC, interrupts and block devices. Boot-time settings are only recommended; security settings are never touched.
